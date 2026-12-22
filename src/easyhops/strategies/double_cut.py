@@ -5,13 +5,15 @@ from typing import TYPE_CHECKING
 from typing import List
 from typing import Optional
 
+from compas.tolerance import TOL
+
 from ..contour_commands import CloseContour
 from ..contour_commands import ContourLine
+from ..contour_commands import ContourLineAngle
 from ..contour_commands import ContourStart
 from ..hop_core import EasySnapXY
 from ..hop_core import EasySnapZ
 from ..hop_core import HopsSystemVars
-from ..machining_commands import AngledLine
 from ..machining_commands import G01
 from ..machining_commands import CompensationMode
 from ..machining_commands import EndPoint
@@ -32,11 +34,64 @@ if TYPE_CHECKING:
 
 class DoubleCutStrategies:
     @staticmethod
+    def _ridge_geometry(double_cut: "DoubleCut", first_cut: bool) -> "tuple[float, float]":
+        """Ridge-line angle (deg, against the milled plane's own edge) and length (mm).
+
+        Computed live from angle_1/inclination_1/angle_2/inclination_2/orientation/start_x/start_y
+        plus the beam cross-section (HopsSystemVars.X_DIM/Y_DIM/Z_DIM, auto-seeded by HOPSJob),
+        instead of trusting double_cut.user_attributes["ridge_angle_1"/"_2"/"ridge_length"], which
+        can go stale relative to the exported angle/inclination values.
+        """
+        # Raw ridge direction is orientation-independent: each cutting plane's normal for
+        # orientation="end" is the exact negation of the "start" normal from the same raw
+        # angle/inclination, so the two negations cancel in the n2 x n1 cross product.
+        a1, i1 = math.radians(double_cut.angle_1), math.radians(double_cut.inclination_1)
+        a2, i2 = math.radians(double_cut.angle_2), math.radians(double_cut.inclination_2)
+        dx = math.sin(i1) * math.cos(i2) * math.cos(a1) - math.cos(i1) * math.sin(i2) * math.cos(a2)
+        dy = math.sin(i1) * math.cos(i2) * math.sin(a1) - math.cos(i1) * math.sin(i2) * math.sin(a2)
+        dz = math.sin(i1) * math.sin(i2) * math.sin(a1 - a2)
+        norm = math.sqrt(dx**2 + dy**2 + dz**2)
+        ux, uy, uz = dx / norm, dy / norm, dz / norm
+
+        # True 3D ridge direction, for the length ray-cast: orientation="end" flips only the x
+        # component (verified against ground-truth plane-intersection geometry).
+        true_ux, true_uy, true_uz = (-ux, uy, uz) if double_cut.orientation == "end" else (ux, uy, uz)
+
+        # Milling-direction angle, for WINKEL: "end" cuts approach from the other side of the
+        # beam, which needs the full vector negated (angle supplement) - verified against a
+        # reference machining file, not the same convention as the true direction above.
+        angle_ux, angle_uy = (-ux, -uy) if double_cut.orientation == "end" else (ux, uy)
+        edge_angle = a1 if first_cut else a2
+        dot = max(-1.0, min(1.0, angle_ux * math.cos(edge_angle) + angle_uy * math.sin(edge_angle)))
+        ridge_angle = math.degrees(math.acos(dot))
+
+        # Ridge ray (start_x, start_y, 0) + t*(true_ux, true_uy, true_uz) — length to beam exit.
+        face_length, face_width, face_depth = HopsSystemVars.X_DIM.numeric, HopsSystemVars.Y_DIM.numeric, HopsSystemVars.Z_DIM.numeric
+        candidates = []
+        if true_uz != 0.0:
+            t = -face_depth / true_uz
+            if t > 0:
+                candidates.append(t)
+        if true_uy != 0.0:
+            for y_face in (0.0, face_width):
+                t = (y_face - double_cut.start_y) / true_uy
+                if t > 0:
+                    candidates.append(t)
+        if true_ux != 0.0:
+            for x_face in (0.0, face_length):
+                t = (x_face - double_cut.start_x) / true_ux
+                if t > 0:
+                    candidates.append(t)
+        ridge_length = min(candidates) if candidates else 0.0
+
+        return ridge_angle, ridge_length
+
+    @staticmethod
     def pocketing(
         double_cut: "DoubleCut",
         machine_ref_side_index: int,
+        first_cut: Optional[bool] = None,
         tool: Optional[MachiningTool] = None,
-        first_cut: bool = False,
     ) -> "List[HOPSMachining]":
         """Create a HOPSMachining for a DoubleCut pocket operation.
 
@@ -49,12 +104,13 @@ class DoubleCutStrategies:
             The DoubleCut processing containing the geometric information.
         machine_ref_side_index : int
             The reference side index of the machine setup, used to determine the correct work plane orientation.
+        first_cut : bool, optional
+            True = first cut face (angle_1/inclination_1), False = second (angle_2/inclination_2).
+            Defaults to None, which picks whichever face has the larger inclination
+            (inclination_1 > inclination_2) — the steeper face is milled, keeping the spindle
+            approaching from the top and avoiding an undercut. Pass True/False to override.
         tool : MachiningTool, optional
             Defaults to CastorD61 (WZF503).
-        first_cut : bool
-            True = first cut face (angle_1/inclination_1), False = second (angle_2/inclination_2).
-        overlap : int
-            Pocket path overlap as % of tool diameter.  Default 60.
 
         Returns:
         --------
@@ -63,20 +119,17 @@ class DoubleCutStrategies:
         """
         from ..hop_job import HOPSMachining
 
+        if first_cut is None:
+            first_cut = double_cut.inclination_1 > double_cut.inclination_2
+
         tool = tool or CastorD61()
-        tool_max_depth = tool.max_depth / 3
+        tool_max_depth = tool.max_depth / 5
 
-        if first_cut:
-            angle = double_cut.angle_1
-            inclination = double_cut.inclination_1
-        else:
-            angle = double_cut.angle_2
-            inclination = double_cut.inclination_2
-
+        # get the angle and inclination for the specified cut
+        angle, inclination = (double_cut.angle_1, double_cut.inclination_1) if first_cut else (double_cut.angle_2, double_cut.inclination_2)
         angle = 0.0 if angle == 0.1 else angle  # BTLx export hack for 90-degree cuts
-
-        ridge_length = double_cut.user_attributes["ridge_length"] * 1000
-        ridge_angle = double_cut.user_attributes["ridge_angle"]
+        # get the ridge geometry (angle and length) for the specified cut
+        ridge_angle, ridge_length = DoubleCutStrategies._ridge_geometry(double_cut, first_cut)
 
         if double_cut.ref_side_index == (machine_ref_side_index + 2) % 4:  # Opposite side
             easy_snap_xy = EasySnapXY.REAR_LEFT
@@ -91,8 +144,8 @@ class DoubleCutStrategies:
             )  # noqa: E501
 
         # Auto-calculate passes: how many tool.max_depth increments are needed to reach the full depth
-        depth = math.sin(math.radians(inclination)) * double_cut.start_x
-        n_passes = max(1, math.ceil(depth / (tool.max_depth * 0.5)))  # hack since the depth is calculated without considering any roughing cuts.
+        depth = math.sin(math.radians(inclination)) * double_cut.start_y
+        n_passes = max(1, math.ceil(depth / tool_max_depth))  # hack since the depth is calculated without considering any roughing cuts.
 
         work_plane = FreePlane(
             x=double_cut.start_x,
@@ -106,13 +159,32 @@ class DoubleCutStrategies:
         )
 
         contour_name = str(double_cut.guid)[:4]  # use first 4 chars of the guid as a short identifier for the contour name
-        contours = [
-            ContourStart(contour_name, x=-HopsSystemVars.TOOL_RADIUS / math.sin(math.radians(ridge_angle)), easy_snap_xy=EasySnapXY.DISABLED),
-            AngledLine(name="ridge_line", length=-ridge_length, angle=ridge_angle),
-            ContourLine("bottom_corner", easy_snap_xy=EasySnapXY.FRONT_LEFT),
-            ContourLine("top_corner", easy_snap_xy=EasySnapXY.REAR_LEFT),
-            CloseContour(),
-        ]
+        # orientation="end" mirrors which side the contour is built on, on top of first_cut.
+        right_side = first_cut != (double_cut.orientation == "end")
+        corner_offset = HopsSystemVars.TOOL_RADIUS / math.sin(math.radians(ridge_angle))
+        if right_side:
+            contours = [
+                ContourStart(contour_name, x=corner_offset, easy_snap_xy=EasySnapXY.DISABLED),
+                ContourLineAngle(name="ridge_line", length=-(ridge_length + HopsSystemVars.TOOL_RADIUS), angle=ridge_angle),
+                ContourLine("bottom_corner", easy_snap_xy=EasySnapXY.FRONT_RIGHT),
+                ContourLine("top_corner", easy_snap_xy=EasySnapXY.REAR_RIGHT),
+                CloseContour(),
+            ]
+
+        else:
+            contours = [
+                ContourStart(contour_name, x=-corner_offset, easy_snap_xy=EasySnapXY.DISABLED),
+                ContourLineAngle(name="ridge_line", length=-(ridge_length + HopsSystemVars.TOOL_RADIUS), angle=ridge_angle),
+                ContourLine("bottom_corner", easy_snap_xy=EasySnapXY.FRONT_LEFT),
+                ContourLine("top_corner", easy_snap_xy=EasySnapXY.REAR_LEFT),
+                CloseContour(),
+            ]
+
+        # If start_y already reaches past the tool-radius offset of the ridge-line start point,
+        # the far ("top_corner") point falls on the wrong side and is redundant - drop it.
+        corner_threshold = corner_offset if right_side else HopsSystemVars.Y_DIM.numeric - corner_offset
+        if double_cut.start_y > corner_threshold:
+            contours.pop(-2)  # drop the "top_corner" contour line
 
         milling_contours = [
             MillingOperation(
@@ -172,17 +244,23 @@ class DoubleCutStrategies:
 
         tool = tool or CastorD61()
 
+        if double_cut.angle_1 == 0.1:
+            first_cut = True  # hack to determine first vs second cut in the case of 90 degree cuts, since the angle is not correctly exported from BTLx (0.1 instead of 0.0)
+
         if first_cut:
             angle = double_cut.angle_1
             inclination = double_cut.inclination_1
+            riser_length = double_cut.user_attributes["tread_length"] * 1000
+            tread_length = double_cut.user_attributes["riser_length"] * 1000
+            radius_compensation = CompensationMode.RIGHT if double_cut.orientation == "end" else CompensationMode.LEFT
         else:
             angle = double_cut.angle_2
             inclination = double_cut.inclination_2
+            riser_length = double_cut.user_attributes["riser_length"] * 1000
+            tread_length = double_cut.user_attributes["tread_length"] * 1000
+            radius_compensation = CompensationMode.RIGHT if double_cut.orientation == "start" else CompensationMode.LEFT
 
         angle = 0.0 if angle == 0.1 else angle  # NOTE: hack in BTLx export to avoid issues with 90 degree cuts
-
-        riser_length = double_cut.user_attributes["riser_length"] * 1000
-        tread_length = double_cut.user_attributes["tread_length"] * 1000
 
         step_area = 0.5 * riser_length * tread_length
         tool_area = tool.diameter * tool.max_depth
@@ -198,12 +276,13 @@ class DoubleCutStrategies:
         if double_cut.ref_side_index == machine_ref_side_index:
             easy_snap_xy = EasySnapXY.FRONT_LEFT
             rotation_angle = 180 + angle if double_cut.orientation == "start" else 180 - angle
-            radius_compensation = CompensationMode.RIGHT if double_cut.orientation == "start" else CompensationMode.LEFT
+            # radius_compensation = CompensationMode.RIGHT if double_cut.orientation == "start" else CompensationMode.LEFT
+
         else:
             if double_cut.ref_side_index == (machine_ref_side_index + 2) % 4:  # Opposite side
                 easy_snap_xy = EasySnapXY.REAR_LEFT
                 rotation_angle = -angle if double_cut.orientation == "start" else angle
-                radius_compensation = CompensationMode.LEFT if double_cut.orientation == "start" else CompensationMode.RIGHT
+                radius_compensation = CompensationMode.LEFT if double_cut.orientation == "end" else CompensationMode.RIGHT
             else:
                 raise NotImplementedError(
                     f"Unsupported ref_side_index {double_cut.ref_side_index} for DoubleCut processing. The ref_side_index must match either the machine_ref_side_index or its opposite."
@@ -219,9 +298,11 @@ class DoubleCutStrategies:
                 y=-HopsSystemVars.Z_DIM,
                 radius_compensation=pre_pass_compensation,
                 lead_in_mode=LeadInOutMode.LINEAR,
+                lead_in_factor="_ANF*2/3",
+                easy_snap_z=EasySnapZ.TOP_EDGE,
             ),
             moves=[G01(x=0.0, y=HopsSystemVars.TOOL_RADIUS, z=0.0, easy_snap_xy=EasySnapXY.RELATIVE)],
-            end_point=EndPoint(lead_out_mode=LeadInOutMode.NONE),
+            end_point=EndPoint(lead_out_mode=LeadInOutMode.LATERAL),
         )
 
         milling_operations = [
@@ -230,6 +311,7 @@ class DoubleCutStrategies:
                     x=x_sign * x_step * (n_x_passes - 1 - j),
                     radius_compensation=radius_compensation,
                     lead_in_mode=LeadInOutMode.LINEAR,
+                    easy_snap_z=EasySnapZ.TOP_EDGE,
                 ),
                 moves=[G01(x=0.0, y="-_RZ", z=0.0, easy_snap_xy=EasySnapXY.RELATIVE)],
                 end_point=EndPoint(lead_out_mode=LeadInOutMode.NONE),

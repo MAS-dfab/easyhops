@@ -14,6 +14,7 @@ from ..machining_commands import EndPoint
 from ..machining_commands import LeadInOutMode
 from ..machining_commands import MillingOperation
 from ..machining_commands import StartPoint
+from ..tool_library import BirdsmouthW41
 from ..tool_library import CastorD61
 from ..tool_library import MachiningTool
 from ..work_planes import FreePlane
@@ -75,14 +76,13 @@ class StepJointStrategies:
             compensation_mode = CompensationMode.RIGHT if step_joint.orientation == "end" else CompensationMode.LEFT
             step_easy_snap_xy = EasySnapXY.FRONT_LEFT
             step_rotation_angle = 180 - (180 - step_joint.strut_inclination) / 2
-            body_easy_snap_xy = EasySnapXY.REAR_LEFT
+
         elif diff == 1:  # front side
             x = heel_dx
             heel_work_plane = WorkPlane.FRONT
-            compensation_mode = CompensationMode.RIGHT if step_joint.orientation == "start" else CompensationMode.LEFT
+            compensation_mode = CompensationMode.LEFT if step_joint.orientation == "end" else CompensationMode.RIGHT
             step_easy_snap_xy = EasySnapXY.REAR_LEFT
             step_rotation_angle = (180 - step_joint.strut_inclination) / 2
-            body_easy_snap_xy = EasySnapXY.FRONT_LEFT
 
         # ------------------------------------------------------------------ #
         # Block 1 — EBENE1 (standard front face), heel_cut                   #
@@ -159,35 +159,55 @@ class StepJointStrategies:
         # ------------------------------------------------------------------ #
         heel_angle = step_joint.user_attributes.get("heel_angle", None)
 
-        heel_to_step_dx = abs((HopsSystemVars.Y_DIM - heel_dy - step_joint.step_depth) / math.cos(math.radians(180 - heel_angle)))
-        n_passes = max(1, math.ceil(heel_to_step_dx / tool.max_depth))
-        offset_per_pass = heel_to_step_dx / n_passes
+        # heel_to_step_dx = abs((HopsSystemVars.Y_DIM - heel_dy - step_joint.step_depth) / math.cos(math.radians(180 - heel_angle)))
+        # n_passes = max(1, math.ceil(heel_to_step_dx / tool.max_depth))
+        # offset_per_pass = heel_to_step_dx / n_passes
 
-        compensation_mode = CompensationMode.RIGHT if diff == 1 else CompensationMode.LEFT
-        rotation_angle = heel_angle if diff == 1 else 180.0 - heel_angle
+        # compensation_mode = CompensationMode.RIGHT if diff == 1 else CompensationMode.LEFT
+        rotation_angle = heel_angle - 90 if diff == 1 else -heel_angle - 90
+        end_easy_snap_xy = EasySnapXY.FRONT_LEFT if diff == 3 else EasySnapXY.FRONT_RIGHT
+
         if step_joint.orientation == "start":
+            end_easy_snap_xy = EasySnapXY.FRONT_RIGHT if diff == 3 else EasySnapXY.FRONT_LEFT
             rotation_angle = -rotation_angle
-            compensation_mode = CompensationMode.LEFT if diff == 1 else CompensationMode.RIGHT
-            offset_per_pass = -offset_per_pass
+        else:
+            end_easy_snap_xy = EasySnapXY.FRONT_LEFT if diff == 3 else EasySnapXY.FRONT_RIGHT
+            # compensation_mode = CompensationMode.LEFT if diff == 1 else CompensationMode.RIGHT
+            # offset_per_pass = -offset_per_pass
 
+        # heel_operations = [
+        #     MillingOperation(
+        #         start_point=StartPoint(
+        #             y=HopsSystemVars.TOOL_DIAMETER,
+        #             z=offset_per_pass * j if j > 0 else (offset_per_pass if n_passes > 1 else 0),
+        #             radius_compensation=compensation_mode,
+        #             lead_in_mode=LeadInOutMode.LINEAR,
+        #             easy_snap_xy=EasySnapXY.DISABLED,
+        #             easy_snap_z=EasySnapZ.TOP_EDGE,
+        #         ),
+        #         moves=([G01(x=0, y=0, z=-offset_per_pass, easy_snap_xy=EasySnapXY.RELATIVE)] if j == 0 and n_passes > 1 else []) + [G01(x=0, y=-HopsSystemVars.Z_DIM, z=0)],
+        #         end_point=EndPoint(lead_out_mode=LeadInOutMode.LATERAL),
+        #     )
+        #     for j in reversed(range(n_passes))
+        # ]
         heel_operations = [
             MillingOperation(
                 start_point=StartPoint(
-                    y=HopsSystemVars.TOOL_DIAMETER,
-                    z=offset_per_pass * j if j > 0 else (offset_per_pass if n_passes > 1 else 0),
                     radius_compensation=compensation_mode,
                     lead_in_mode=LeadInOutMode.LINEAR,
                     easy_snap_xy=EasySnapXY.DISABLED,
                     easy_snap_z=EasySnapZ.TOP_EDGE,
                 ),
-                moves=([G01(x=0, y=0, z=-offset_per_pass, easy_snap_xy=EasySnapXY.RELATIVE)] if j == 0 and n_passes > 1 else []) + [G01(x=0, y=-HopsSystemVars.Z_DIM, z=0)],
-                end_point=EndPoint(lead_out_mode=LeadInOutMode.LATERAL),
+                moves=[
+                    G01(x=0, y="-" + str(HopsSystemVars.Z_DIM) + "-" + str(HopsSystemVars.TOOL_RADIUS), z=0, easy_snap_xy=EasySnapXY.RELATIVE),
+                    G01(x=0, y="-" + str(HopsSystemVars.TOOL_RADIUS), z=0, easy_snap_xy=end_easy_snap_xy),
+                ],
+                end_point=EndPoint(),
             )
-            for j in reversed(range(n_passes))
         ]
 
         block3 = HOPSMachining(
-            tool=tool,
+            tool=BirdsmouthW41(),
             work_plane=FreePlane(
                 x=heel_dx,
                 y=heel_dy,
