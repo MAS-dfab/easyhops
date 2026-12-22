@@ -111,7 +111,7 @@ CALL Park_V7 ( VAL MODE:=2,POSX:=0,POSY:=0)
 WZS(201,10000,7000,20000,_SD,_ANF,'1')
 EBENE0()
 CALL _Tvorschub_v5(VAL VORSCHUB:=8000)
-SAEGEN(0,0,0,100,0,0,0,0,0,1,0,0,0,0,2,0,0)
+CALL _saege_frei_V7 ( VAL SX:=0,SY:=0,SZ:=0,EX:=100,EY:=0,EZ:=0,BL:=1,EINPASSEN:=0,EL:=_WZR,AL:=_WZR,PARALLEL:=0,K:=0,KW:=0,BH:=0,RITZVERSATZ:=0,ESZ:=0,ESXY1:=1,ESXY2:=0)
 """
 
     with open("test_feedrate_sawing.hop", "w") as f:

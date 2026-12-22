@@ -7,6 +7,7 @@ representations of all machining operations with their associated tools and work
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from dataclasses import field
 from typing import TYPE_CHECKING
@@ -23,10 +24,14 @@ from .hop_core import VarsDefinition
 from .machining_commands import G01
 from .machining_commands import G02M
 from .machining_commands import G03M
+from .machining_commands import AngledLine
 from .machining_commands import DrillingOperation
+from .machining_commands import DrillingPocketOperation
 from .machining_commands import EndPoint
 from .machining_commands import MillingOperation
 from .machining_commands import SawingFreeOperation
+from .machining_commands import SawingLengthAngleOperation
+from .machining_commands import SawYOperation
 from .machining_commands import StartPoint
 from .tool_library import MachiningTool
 from .utility_commands import FeedrateOverride
@@ -75,6 +80,33 @@ class HOPChunk:
     comments: List[str] = field(default_factory=list)
     start_line: int = 0
     chunk_type: str = ""
+
+
+_TOOL_LINE = re.compile(r"^WZ[FSB]\s*\(")
+
+#: Single-line operations the reader understands, by how their line starts.
+_SINGLE_LINE_OPERATIONS = (
+    (f"{DrillingOperation._MACRO_NAME}(", DrillingOperation),
+    (f"CALL {SawingFreeOperation._MACRO_NAME}", SawingFreeOperation),
+    (f"CALL {SawingLengthAngleOperation._MACRO_NAME}", SawingLengthAngleOperation),
+    (f"CALL {SawYOperation._MACRO_NAME}", SawYOperation),
+    (f"CALL {DrillingPocketOperation._MACRO_NAME}", DrillingPocketOperation),
+)
+
+#: Macro calls that carry no geometry and are skipped without a report.
+_SKIPPED_CALLS = ("CALL MachineStop_V7", "CALL Park_V7")
+
+
+def _normalized(line: str) -> str:
+    """``line`` stripped, with any space between a command name and its ``(`` removed.
+
+    HOPS writes both ``WZF(...)`` and ``WZF (...)``; macro calls (``CALL name ( VAL ...)``)
+    are left as they are.
+    """
+    stripped = line.strip()
+    if stripped.startswith("CALL"):
+        return stripped
+    return re.sub(r"^([A-Za-z_]\w*)\s+\(", r"\1(", stripped)
 
 
 class HOPSMachining:
@@ -259,6 +291,7 @@ class HOPSJob:
         self.machinings = machinings
         self.header = header
         self.ref_side_index = ref_side_index
+        self.unparsed: List[UnparsedLineError] = []
 
     def __repr__(self) -> str:
         """Return string representation."""
@@ -469,11 +502,9 @@ class HOPSJob:
         machinings_list = []
         unparsed_errors = []
         for mach_chunk in mach_chunks:
-            machining, errors = cls._parse_machining_chunk(mach_chunk, strict=strict)
-            if machining:
-                machinings_list.append(machining)
-            if errors:
-                unparsed_errors.extend(errors)
+            machinings, errors = cls._parse_machining_chunk(mach_chunk, strict=strict)
+            machinings_list.extend(machinings)
+            unparsed_errors.extend(errors)
 
         # In strict mode, raise if there were any unparsed lines
         if strict and unparsed_errors:
@@ -488,6 +519,7 @@ class HOPSJob:
             machinings=machinings_list,
             header=header_lines if header_lines else None,
         )
+        job.unparsed = unparsed_errors  # lines that could not be read; empty when all were
 
         return job
 
@@ -752,7 +784,7 @@ class HOPSJob:
             line = lines[idx].strip()
 
             # Start of machining block - collect preceding comments
-            if line.startswith("WZF(") or line.startswith("WZS(") or line.startswith("WZB("):
+            if _TOOL_LINE.match(line):
                 # Look back to collect comments immediately before this tool definition
                 comment_start = idx - 1
                 mach_comments = []
@@ -781,7 +813,7 @@ class HOPSJob:
                     stripped = line.strip()
 
                     # Stop at next tool change
-                    if idx > mach_start and (stripped.startswith("WZF(") or stripped.startswith("WZS(") or stripped.startswith("WZB(")):
+                    if idx > mach_start and _TOOL_LINE.match(stripped):
                         break
 
                     # Only collect non-comment, non-empty lines for code
@@ -880,182 +912,109 @@ class HOPSJob:
         return None
 
     @staticmethod
-    def _parse_machining_chunk(chunk: HOPChunk, strict: bool = False) -> Tuple[Optional[HOPSMachining], List[UnparsedLineError]]:
-        """Parse a machining chunk (tool + work plane + operations + feedrate overrides).
+    def _parse_machining_chunk(chunk: HOPChunk, strict: bool = False) -> Tuple[List[HOPSMachining], List[UnparsedLineError]]:
+        """Parse a machining chunk: one tool, then work planes, each followed by its operations.
 
-        A single chunk may contain multiple operations using the same
-        tool and work plane (e.g., multiple milling paths), along with
-        feedrate override commands at various positions.
+        Every work plane after the first starts a new :class:`HOPSMachining` with the same tool.
+        Feedrate overrides (``CALL _Tvorschub_v5``) are kept with the operation they precede.
 
         Parameters:
         -----------
         chunk : HOPChunk
-            The chunk to parse
+            The chunk to parse.
         strict : bool
-            If True, collect unparsed line errors
+            Kept for the caller's signature; lines that cannot be read are always returned
+            as errors, and the caller decides whether to raise.
 
         Returns:
         --------
-        Tuple[Optional[HOPSMachining], List[UnparsedLineError]]
-            Tuple of (parsed HOPSMachining with list of operations or None, list of errors)
+        Tuple[List[HOPSMachining], List[UnparsedLineError]]
+            The machinings read, and an error for each line that could not be read.
         """
+        lines = [_normalized(line) for line in chunk.lines]
+        normalized = HOPChunk(lines=lines, comments=chunk.comments, start_line=chunk.start_line, chunk_type=chunk.chunk_type)
+        machinings: List[HOPSMachining] = []
+        errors: List[UnparsedLineError] = []
 
-        # Find tool line (first non-comment line)
+        def error(index: int, context: str) -> None:
+            errors.append(UnparsedLineError(line_number=chunk.start_line + index, line_content=chunk.lines[index].rstrip(), context=context))
+
         tool = None
+        index = 0
+        while index < len(lines) and tool is None:
+            if _TOOL_LINE.match(lines[index]):
+                try:
+                    tool = MachiningTool.from_hop_line(lines[index])
+                except Exception:
+                    error(index, "Failed to parse tool line")
+                    return [], errors
+            index += 1
+        if tool is None:
+            errors.append(UnparsedLineError(line_number=chunk.start_line, line_content="", context="No tool definition found in machining chunk"))
+            return [], errors
+
         work_plane = None
-        operations = []
-        feedrate_overrides = []  # Store (operation_index, FeedrateOverride) tuples
-        errors = []
+        operations: list = []
+        overrides: list = []
 
-        chunk_idx = 0
+        def close() -> None:
+            if operations:
+                machinings.append(HOPSMachining(tool, work_plane, list(operations), comments=chunk.comments, feedrate_overrides=list(overrides)))
+            operations.clear()
+            overrides.clear()
 
-        # Parse tool (WZF/WZS/WZB)
-        while chunk_idx < len(chunk.lines):
-            line = chunk.lines[chunk_idx].strip()
-            if line.startswith("WZF(") or line.startswith("WZS(") or line.startswith("WZB("):
-                try:
-                    tool = MachiningTool.from_hop_line(line)
-                    chunk_idx += 1
-                    break
-                except Exception:
-                    if strict:
-                        errors.append(UnparsedLineError(line_number=chunk.start_line + chunk_idx, line_content=chunk.lines[chunk_idx], context="Failed to parse tool line"))
-                    return None, errors
-            chunk_idx += 1
-
-        if not tool:
-            if strict:
-                errors.append(UnparsedLineError(line_number=chunk.start_line, line_content="", context="No tool definition found in machining chunk"))
-            return None, errors
-
-        # Parse work plane (EBENE/EBENEF) - chunk.lines has no comments
-        work_plane_start_idx = chunk_idx
-        while chunk_idx < len(chunk.lines):
-            line = chunk.lines[chunk_idx].strip()
-
-            if line.startswith("EBENEF("):
-                try:
-                    work_plane = FreePlane.from_hop_line(line)
-                    chunk_idx += 1
-                    break
-                except Exception:
-                    if strict:
-                        errors.append(
-                            UnparsedLineError(line_number=chunk.start_line + chunk_idx, line_content=chunk.lines[chunk_idx], context="Failed to parse EBENEF work plane")
-                        )
-                    return None, errors
+        while index < len(lines):
+            line = lines[index]
+            if not line or line.startswith("/"):  # empty, or a line switched off in HOPS
+                index += 1
             elif line.startswith("EBENE"):
+                close()
                 try:
-                    work_plane = WorkPlane.from_hop_line(line)
-                    chunk_idx += 1
-                    break
+                    work_plane = FreePlane.from_hop_line(line) if line.startswith("EBENEF(") else WorkPlane.from_hop_line(line)
                 except Exception:
-                    if strict:
-                        errors.append(UnparsedLineError(line_number=chunk.start_line + chunk_idx, line_content=chunk.lines[chunk_idx], context="Failed to parse EBENE work plane"))
-                    return None, errors
-            elif line.startswith("SP(") or line.startswith("SAEGEN(") or line.startswith("BOHR("):
-                # Found operation before work plane - this is an error
-                if strict:
-                    errors.append(
-                        UnparsedLineError(line_number=chunk.start_line + chunk_idx, line_content=chunk.lines[chunk_idx], context="Found operation before work plane definition")
-                    )
-                return None, errors
-            elif not line.startswith("CALL") and line:
-                # Unknown line where we expected work plane
-                if strict:
-                    errors.append(
-                        UnparsedLineError(
-                            line_number=chunk.start_line + chunk_idx,
-                            line_content=chunk.lines[chunk_idx],
-                            context="Expected work plane definition (EBENE/EBENEF), got unknown command",
-                        )
-                    )
-                    return None, errors
-                # Skip non-work plane lines (like CALL feedrate)
-                chunk_idx += 1
+                    error(index, "Failed to parse work plane")
+                    work_plane = None
+                index += 1
+            elif line.startswith("CALL _Tvorschub_v5(") or line.startswith("SP("):
+                following = next((other for other in lines[index:] if not other.startswith("CALL _Tvorschub_v5(")), "")
+                if not following.startswith("SP("):  # a feedrate for the next single-line operation
+                    try:
+                        overrides.append(((len(operations), None), FeedrateOverride.from_hop_line(line)))
+                    except Exception:
+                        error(index, "Failed to parse feedrate override")
+                    index += 1
+                    continue
+                if work_plane is None:
+                    error(index, "Operation before any work plane")
+                try:
+                    operation, feedrates, after = HOPSJob._parse_milling_from_chunk(normalized, index)
+                except Exception as exc:
+                    operation, after = None, index
+                    error(index, f"Failed to parse milling: {exc}")
+                if operation is None:
+                    end = next((k for k in range(index, len(lines)) if lines[k].startswith("EP(")), len(lines) - 1)
+                    if not errors or errors[-1].line_number != chunk.start_line + index:
+                        error(index, "Failed to parse milling")
+                    index = end + 1
+                    continue
+                for command_index, override in feedrates:
+                    overrides.append(((len(operations), command_index), override))
+                operations.append(operation)
+                index = after
             else:
-                # Skip CALL or empty lines
-                chunk_idx += 1
-
-        if not work_plane:
-            if strict:
-                errors.append(UnparsedLineError(line_number=chunk.start_line + work_plane_start_idx, line_content="", context="No work plane definition found after tool"))
-            return None, errors
-
-        # Parse ALL operations in this chunk (SP+G01+EP, SAEGEN, or BOHR)
-        # Also collect feedrate overrides and track their positions
-        while chunk_idx < len(chunk.lines):
-            line = chunk.lines[chunk_idx].strip()
-
-            # Check if this might be the start of a milling operation
-            # Milling can start with CALL _Tvorschub_v5 or directly with SP
-            if line.startswith("CALL _Tvorschub_v5(") or line.startswith("SP("):
-                # Look ahead to determine if this is a milling operation
-                lookahead_idx = chunk_idx
-                while lookahead_idx < len(chunk.lines):
-                    lookahead_line = chunk.lines[lookahead_idx].strip()
-                    if lookahead_line.startswith("SP("):
-                        # This is a milling operation, parse it (including any preceding CALL commands)
-                        operation, milling_feedrates, next_idx = HOPSJob._parse_milling_from_chunk(chunk, chunk_idx)
-                        if operation:
-                            # Add milling operation
-                            op_idx = len(operations)
-                            operations.append(operation)
-
-                            # Add feedrate overrides for this milling operation with (op_idx, cmd_idx)
-                            for cmd_idx, override in milling_feedrates:
-                                feedrate_overrides.append(((op_idx, cmd_idx), override))
-
-                            chunk_idx = next_idx
-                        else:
-                            # Parsing failed, skip this line to avoid infinite loop
-                            chunk_idx += 1
-                        break
-                    elif lookahead_line.startswith("CALL"):
-                        # Keep looking
-                        lookahead_idx += 1
-                    else:
-                        # Not a milling operation, this CALL is for sawing/drilling
-                        if line.startswith("CALL _Tvorschub_v5("):
-                            try:
-                                feedrate_override = FeedrateOverride.from_hop_line(line)
-                                feedrate_overrides.append(((len(operations), None), feedrate_override))
-                            except Exception:
-                                pass
-                        chunk_idx += 1
-                        break
-                else:
-                    # Reached end of chunk without finding SP
-                    chunk_idx += 1
-
-            elif line.startswith(f"CALL {SawingFreeOperation._MACRO_NAME}"):
-                try:
-                    operation = SawingFreeOperation.from_hop_line(line)
-                    if operation:
-                        operations.append(operation)
-                except Exception:
-                    pass
-                chunk_idx += 1
-            elif line.startswith("CALL"):
-                # Other CALL commands, skip them
-                chunk_idx += 1
-            elif line.startswith("BOHR("):
-                try:
-                    operation = DrillingOperation.from_hop_line(line)
-                    if operation:
-                        operations.append(operation)
-                except Exception:
-                    pass
-                chunk_idx += 1
-            else:
-                # Unknown line, skip it
-                chunk_idx += 1
-
-        # Return machining with all collected operations and feedrate overrides
-        if operations:
-            return HOPSMachining(tool, work_plane, operations, comments=chunk.comments, feedrate_overrides=feedrate_overrides), errors
-
-        return None, errors
+                kind = next((cls for prefix, cls in _SINGLE_LINE_OPERATIONS if line.startswith(prefix)), None)
+                if kind is not None:
+                    if work_plane is None:
+                        error(index, "Operation before any work plane")
+                    try:
+                        operations.append(kind.from_hop_line(line))
+                    except Exception as exc:
+                        error(index, f"Failed to parse {kind.__name__}: {exc}")
+                elif not line.startswith(_SKIPPED_CALLS):
+                    error(index, "Command not read")
+                index += 1
+        close()
+        return machinings, errors
 
     @staticmethod
     def _parse_milling_from_chunk(chunk: HOPChunk, start_idx: int) -> Tuple[Optional[MillingOperation], List[Tuple[int, FeedrateOverride]], int]:
@@ -1122,6 +1081,10 @@ class HOPSJob:
                     moves.append(G03M.from_hop_line(line))
                     chunk_idx += 1
                     cmd_idx += 1
+                elif line.startswith(f"CALL {AngledLine._MACRO_NAME}"):
+                    moves.append(AngledLine.from_hop_line(line))
+                    chunk_idx += 1
+                    cmd_idx += 1
                 elif line.startswith("EP("):
                     break
                 elif line.startswith("CALL"):
@@ -1153,8 +1116,8 @@ class HOPSJob:
                     chunk_idx += 1
 
             return None, [], start_idx  # No EP found
-        except Exception:
-            return None, [], start_idx
+        except Exception as exc:
+            raise ValueError(f"line {chunk.start_line + chunk_idx}: {exc}") from exc
 
     def _to_hop_lines(self) -> str:
         lines = []

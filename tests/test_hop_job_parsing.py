@@ -18,7 +18,6 @@ from easyhops.machining_commands import (
     EndPoint,
     G01,
     MillingOperation,
-    SawingOperation,
     StartPoint,
 )
 from easyhops.tool_library import MachiningTool, ToolCallType
@@ -83,8 +82,8 @@ class TestWorkPlaneParsing:
         assert plane.x == pytest.approx(1351.763)
         assert plane.y == pytest.approx(268.987)
         assert plane.z == pytest.approx(182.642)
-        assert plane.rotation_angle == pytest.approx(13.003)
-        assert plane.tilt_angle == pytest.approx(0.0)
+        assert plane.tilt_angle == pytest.approx(13.003)  # EBENEF(x,y,z,tilt,rotation,...)
+        assert plane.rotation_angle == pytest.approx(0.0)
 
 
 class TestVarsParsing:
@@ -127,22 +126,6 @@ class TestParkModeParsing:
         assert park.mode == 11
         assert park.pos_x == pytest.approx(0.0)
         assert park.pos_y == pytest.approx(0.0)
-
-
-class TestSawingOperationParsing:
-    """Test SAEGEN parsing"""
-
-    def test_parse_sawing_operation(self):
-        """Test parsing SAEGEN line from test.hop."""
-        line = "SAEGEN(105.607,140,-157.631,105.607,0,-157.631,0,0,0,1,-18.997,0,0,0,2,0,0)"
-        op = SawingOperation.from_hop_line(line)
-
-        assert op.sx == pytest.approx(105.607)
-        assert op.sy == pytest.approx(140.0)
-        assert op.sz == pytest.approx(-157.631)
-        assert op.ex == pytest.approx(105.607)
-        assert op.ey == pytest.approx(0.0)
-        assert op.ez == pytest.approx(-157.631)
 
 
 class TestMillingOperationParsing:
@@ -200,10 +183,10 @@ class TestCompleteHOPFileParsing:
         # Check park mode
         assert job.park_mode.mode == 11
 
-        # Check machinings - should have 5 operations (3 milling + 2 sawing)
-        # Note: The two Birdsmouth operations share the same tool and workplane,
-        # so they are combined into one chunk and only the first is parsed
-        assert len(job.machinings) == 5
+        # Three machinings: Birdsmouth (both passes, same tool and plane) and two Castor;
+        # the two SAEGEN cuts are reported in job.unparsed
+        assert len(job.machinings) == 3
+        assert len(job.machinings[0].operations) == 2
 
     def test_parse_tool_types(self):
         """Test that all tools are parsed correctly."""
@@ -215,16 +198,14 @@ class TestCompleteHOPFileParsing:
         router_count = sum(1 for m in job.machinings if m.tool.tool_type == ToolCallType.ROUTER)
         saw_count = sum(1 for m in job.machinings if m.tool.tool_type == ToolCallType.SAW)
 
-        assert router_count == 3  # 1 Birdsmouth + 2 Castor (second Birdsmouth in same chunk)
-        assert saw_count == 2
+        assert router_count == 3  # 1 Birdsmouth + 2 Castor
+        assert saw_count == 0  # the saw blocks only hold SAEGEN, which is not read
 
         # Check tool positions
         router_positions = {m.tool.position for m in job.machinings if m.tool.tool_type == ToolCallType.ROUTER}
         assert 503 in router_positions
         assert 504 in router_positions
 
-        saw_positions = {m.tool.position for m in job.machinings if m.tool.tool_type == ToolCallType.SAW}
-        assert 201 in saw_positions
 
     def test_parse_work_plane_types(self):
         """Test that all work planes are parsed correctly."""
@@ -236,8 +217,8 @@ class TestCompleteHOPFileParsing:
         freeplane_count = sum(1 for m in job.machinings if isinstance(m.work_plane, FreePlane))
         workplane_count = sum(1 for m in job.machinings if isinstance(m.work_plane, WorkPlane))
 
-        assert freeplane_count == 1  # Birdsmouth operations (1 parsed from chunk with 2)
-        assert workplane_count == 4  # Castor + Sawing operations
+        assert freeplane_count == 1  # Birdsmouth
+        assert workplane_count == 2  # Castor
 
         # Check specific FreePlane details
         freeplane_ops = [m for m in job.machinings if isinstance(m.work_plane, FreePlane)]
@@ -256,13 +237,9 @@ class TestCompleteHOPFileParsing:
 
         # Count operations - note operations is now a list per machining
         milling_count = sum(len([op for op in m.operations if isinstance(op, MillingOperation)]) for m in job.machinings)
-        sawing_count = sum(len([op for op in m.operations if isinstance(op, SawingOperation)]) for m in job.machinings)
         drilling_count = sum(len([op for op in m.operations if isinstance(op, DrillingOperation)]) for m in job.machinings)
 
         assert milling_count >= 3  # At least 3 milling operations
-        assert sawing_count == 2  # 2 sawing operations
-        assert drilling_count == 0  # No drilling in this file
-        assert sawing_count == 2  # 2 SaegeD350 operations
         assert drilling_count == 0  # No drilling in this file
 
     def test_parse_milling_with_freeplane_details(self):
@@ -280,7 +257,7 @@ class TestCompleteHOPFileParsing:
         # Check first Birdsmouth operation
         m = birdsmouth_ops[0]
         assert m.tool.position == 504
-        assert m.work_plane.rotation_angle == pytest.approx(13.003)
+        assert m.work_plane.tilt_angle == pytest.approx(13.003)  # EBENEF(x,y,z,tilt,rotation,...)
         # Check first operation in the list
         assert len(m.operations) > 0
         first_op = m.operations[0]
@@ -289,45 +266,19 @@ class TestCompleteHOPFileParsing:
         assert first_op.start_point.y == pytest.approx(0.0)
         assert len(first_op.moves) >= 7  # Multiple G01 moves
 
-    def test_parse_sawing_operations_details(self):
-        """Test detailed parsing of sawing operations."""
+    def test_lines_not_read_are_reported(self):
+        """The file's two SAEGEN cuts (a command easyhops no longer writes) are listed, not dropped."""
         if not os.path.exists(TEST_HOP_FILE):
             pytest.skip("Test HOP file not found")
 
         job = HOPSJob.from_hop_file(TEST_HOP_FILE)
 
-        sawing_ops = [m for m in job.machinings if any(isinstance(op, SawingOperation) for op in m.operations)]
-        assert len(sawing_ops) == 2
+        saegen = [e for e in job.unparsed if e.line_content.strip().startswith("SAEGEN(")]
+        assert len(saegen) == 2
+        assert all(e.line_number > 0 for e in saegen)
 
-        # First sawing operation
-        s1 = sawing_ops[0]
-        assert s1.tool.tool_type == ToolCallType.SAW
-        assert s1.tool.position == 201
-        assert s1.work_plane == WorkPlane.TOP
-        # Get first sawing operation from the list
-        saw_op = s1.operations[0]
-        assert isinstance(saw_op, SawingOperation)
-        assert saw_op.sx == pytest.approx(105.607)
-        assert saw_op.sy == pytest.approx(140.0)
-        assert saw_op.sz == pytest.approx(-157.631)
-        assert saw_op.ex == pytest.approx(105.607)
-        assert saw_op.ey == pytest.approx(0.0)
-        assert saw_op.ez == pytest.approx(-157.631)
-
-        # Second sawing operation
-        s2 = sawing_ops[1]
-        saw_op2 = s2.operations[0]
-        assert isinstance(saw_op2, SawingOperation)
-        assert saw_op2.sx == pytest.approx(1240.165)
-        assert saw_op2.sy == pytest.approx(0.0)
-
-    @pytest.mark.xfail(reason="Round-trip loses milling operations - needs comment preservation")
     def test_round_trip(self):
-        """Test that parsing and regenerating produces valid output.
-
-        Currently fails because milling operations require intermediate comments
-        or CALL _Tvorschub_v5 lines that aren't preserved during serialization.
-        """
+        """A file read, written and read again keeps its machinings."""
         if not os.path.exists(TEST_HOP_FILE):
             pytest.skip("Test HOP file not found")
 
@@ -363,18 +314,16 @@ class TestStrictModeParsing:
 
         # Should succeed and collect warnings if any
         job = HOPSJob.from_hop_file(TEST_HOP_FILE, strict=False)
-        assert job is not None
-        assert len(job.machinings) == 5
+        assert len(job.machinings) == 3
+        assert len(job.unparsed) == 2  # the two SAEGEN lines
 
-    def test_strict_mode_on_valid_file(self):
-        """Test that strict mode succeeds on valid files."""
+    def test_strict_mode_raises_on_lines_not_read(self):
+        """Strict mode refuses a file with lines it cannot read (here SAEGEN)."""
         if not os.path.exists(TEST_HOP_FILE):
             pytest.skip("Test HOP file not found")
 
-        # Should succeed without raising
-        job = HOPSJob.from_hop_file(TEST_HOP_FILE, strict=True)
-        assert job is not None
-        assert len(job.machinings) == 5
+        with pytest.raises(UnparsedLineError, match="Line 106"):
+            HOPSJob.from_hop_file(TEST_HOP_FILE, strict=True)
 
     def test_strict_mode_on_invalid_file(self):
         """Test that strict mode raises detailed error on invalid lines."""

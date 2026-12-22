@@ -14,6 +14,7 @@ from compas.tolerance import TOL
 from .base_commands import WorkPlaneCommand
 from .hop_core import EasySnapXY
 from .hop_core import EasySnapZ
+from .hop_core import hop_call_args
 
 if TYPE_CHECKING:
     from compas_timber.fabrication import DoubleCut
@@ -392,11 +393,6 @@ class FreePlane(WorkPlaneCommand):
         rotation_angle -= 90.0
         rotation_angle = (rotation_angle + 180) % 360 - 180
 
-        test_plane = Frame(frame.point, frame.xaxis, frame.yaxis)
-        test_plane.rotate(math.radians(rotation_angle), axis=test_plane.zaxis, point=test_plane.point)
-        test_plane.rotate(math.radians(tilt_angle), axis=test_plane.xaxis, point=test_plane.point)
-        print(test_plane)
-
         return cls(
             x=frame.point.x,
             y=frame.point.y,
@@ -425,25 +421,22 @@ class FreePlane(WorkPlaneCommand):
         Example:
         --------
             >>> FreePlane.from_hop_line("EBENEF(1351.763,268.987,182.642,13.003,0,0,0,0)")
-            FreePlane(x=1351.763, y=268.987, z=182.642, rotation=13.003, tilt=0.0, ...)
+            FreePlane(x=1351.763, y=268.987, z=182.642, tilt=13.003°, rotation=0.0°, ...)
         """
-        # Match EBENEF with 5, 7, or 8 parameters
-        # 5 params: x, y, z, rotation, tilt
-        # 7 params: x, y, z, rotation, tilt, snap_xy, snap_z
-        # 8 params: x, y, z, rotation, tilt, snap_xy, snap_z, offset_z
-        pattern = r"EBENEF\(\s*([-+]?\d+\.?\d*)\s*,\s*([-+]?\d+\.?\d*)\s*,\s*([-+]?\d+\.?\d*)\s*,\s*([-+]?\d+\.?\d*)\s*,\s*([-+]?\d+\.?\d*)(?:\s*,\s*([-+]?\d+)(?:\s*,\s*([-+]?\d+)(?:\s*,\s*([-+]?\d+\.?\d*))?)?)?\s*\)"
-        match = re.match(pattern, line.strip())
-
-        if match:
-            x = float(match.group(1))
-            y = float(match.group(2))
-            z = float(match.group(3))
-            rotation = float(match.group(4))
-            tilt = float(match.group(5))
-            snap_xy = EasySnapXY(int(match.group(6))) if match.group(6) else EasySnapXY.DISABLED
-            snap_z = EasySnapZ(int(match.group(7))) if match.group(7) else EasySnapZ.RELATIVE
-            offset = float(match.group(8)) if match.group(8) else 0.0
-
-            return cls(x, y, z, rotation, tilt, snap_xy, snap_z, offset)
+        # 5, 7 or 8 parameters: x, y, z, tilt, rotation[, snap_xy, snap_z[, offset_z]]
+        # (the order HOPS writes, e.g. its macros' EBENEF(XPOS,YPOS,0,90,rotation))
+        for count in (8, 7, 5):
+            a = hop_call_args(line, "EBENEF", count)
+            if a is not None:
+                return cls(
+                    x=float(a[0]),
+                    y=float(a[1]),
+                    z=float(a[2]),
+                    tilt_angle=float(a[3]),
+                    rotation_angle=float(a[4]),
+                    easy_snap_xy=EasySnapXY(int(float(a[5]))) if count > 5 else EasySnapXY.DISABLED,
+                    easy_snap_z=EasySnapZ(int(float(a[6]))) if count > 5 else EasySnapZ.RELATIVE,
+                    offset_z=float(a[7]) if count > 7 else 0.0,
+                )
 
         raise ValueError(f"Invalid EBENEF line: {line}")

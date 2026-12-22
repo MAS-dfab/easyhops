@@ -636,11 +636,11 @@ class ToolLibrary:
     Parameters:
     -----------
     too_path : Union[str, Path]
-        Path to .too file. If None, uses default 'data/7235C_219.too' included with easyhops.
+        Path to .too file. If None, uses default 'data/260611_ETH.too' included with easyhops.
 
     Example:
     -----------
-        >>> # Use default tool library from data/7235C_219.too
+        >>> # Use default tool library from data/260611_ETH.too
         >>> tool = ToolLibrary.get("Birdsmouth")
         >>> str(tool)
         "WZF(504,_VE,_V,_VA,_SD,_ANF,'1')"
@@ -665,7 +665,7 @@ class ToolLibrary:
 
         if too_path is None:
             # Use default tool library from package DATA directory
-            too_path = Path(DATA) / "7235C_219.too"
+            too_path = Path(DATA) / "260611_ETH.too"
 
         self._parse_too_file(Path(too_path))
 
@@ -690,7 +690,7 @@ class ToolLibrary:
 
         If both name and tool_no are provided, validates they refer to the same tool.
 
-        This is a class method that uses the default tool library (data/7235C_219.too).
+        This is a class method that uses the default tool library (data/260611_ETH.too).
         For custom tool libraries, create an instance and call get() on it.
 
         Parameters:

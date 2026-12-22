@@ -84,6 +84,12 @@ class StepJointStrategies:
             step_easy_snap_xy = EasySnapXY.REAR_LEFT
             step_rotation_angle = (180 - step_joint.strut_inclination) / 2
 
+        else:
+            raise NotImplementedError(
+                f"StepJoint on side {step_joint.ref_side_index} cannot be milled with side {machine_ref_side_index} up: "
+                f"it must be on a side adjacent to it ({(machine_ref_side_index + 1) % 4} or {(machine_ref_side_index + 3) % 4})."
+            )
+
         # ------------------------------------------------------------------ #
         # Block 1 — EBENE1 (standard front face), heel_cut                   #
         # ------------------------------------------------------------------ #

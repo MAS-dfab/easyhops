@@ -30,15 +30,16 @@ class TestEasySnapXY:
     def test_easy_snap_xy_values(self):
         """Test EasySnapXY enum values."""
         assert EasySnapXY.DISABLED == 0
-        assert EasySnapXY.BOTTOM_LEFT == 1
-        assert EasySnapXY.BOTTOM_CENTER == 2
-        assert EasySnapXY.BOTTOM_RIGHT == 3
+        assert EasySnapXY.FRONT_LEFT == 1
+        assert EasySnapXY.FRONT_CENTER == 2
+        assert EasySnapXY.FRONT_RIGHT == 3
         assert EasySnapXY.CENTER_RIGHT == 4
-        assert EasySnapXY.TOP_RIGHT == 5
-        assert EasySnapXY.TOP_CENTER == 6
-        assert EasySnapXY.TOP_LEFT == 7
+        assert EasySnapXY.REAR_RIGHT == 5
+        assert EasySnapXY.REAR_CENTER == 6
+        assert EasySnapXY.REAR_LEFT == 7
         assert EasySnapXY.CENTER_LEFT == 8
-        assert EasySnapXY.CENTER == 9
+        assert EasySnapXY.WORKPIECE_CENTER == 9
+        assert EasySnapXY.RELATIVE == 10
 
 
 class TestVarsDefinition:

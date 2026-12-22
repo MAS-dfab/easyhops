@@ -28,7 +28,7 @@ class TestMachining:
 
     def test_machining_init(self):
         """Test HOPSMachining initialization."""
-        tool = MachiningTool(ToolCallType.ROUTER, 1, name="Test Router")
+        tool = MachiningTool(1, ToolCallType.ROUTER, name="Test Router")
         plane = WorkPlane.FRONT
         sp = StartPoint(100.0, 200.0, -20.0)
         ep = EndPoint()
@@ -43,7 +43,7 @@ class TestMachining:
 
     def test_machining_repr(self):
         """Test HOPSMachining __repr__."""
-        tool = MachiningTool(ToolCallType.ROUTER, 1, name="Router")
+        tool = MachiningTool(1, ToolCallType.ROUTER, name="Router")
         plane = WorkPlane.FRONT
         sp = StartPoint(100.0, 200.0, -20.0)
         ep = EndPoint()
@@ -57,7 +57,7 @@ class TestMachining:
 
     def test_machining_str_milling_with_workplane(self):
         """Test HOPSMachining __str__ with milling operation and standard work plane."""
-        tool = MachiningTool(ToolCallType.ROUTER, 1)
+        tool = MachiningTool(1, ToolCallType.ROUTER)
         plane = WorkPlane.FRONT
         sp = StartPoint(100.0, 200.0, -20.0)
         g01 = G01(150.0, 250.0, -20.0)
@@ -75,7 +75,7 @@ class TestMachining:
 
     def test_machining_str_milling_with_freeplane(self):
         """Test HOPSMachining __str__ with milling operation and free plane."""
-        tool = MachiningTool(ToolCallType.ROUTER, 1)
+        tool = MachiningTool(1, ToolCallType.ROUTER)
         plane = FreePlane(100.0, 50.0, 0.0, 45.0, 0.0)
         sp = StartPoint(100.0, 200.0, -20.0)
         g01 = G01(150.0, 250.0, -20.0)
@@ -93,7 +93,7 @@ class TestMachining:
 
     def test_machining_str_sawing(self):
         """Test HOPSMachining __str__ with sawing operation."""
-        tool = MachiningTool(ToolCallType.SAW, 2)
+        tool = MachiningTool(2, ToolCallType.SAW)
         plane = WorkPlane.BACK
         op = SawingFreeOperation(100.0, 200.0, -30.0, 150.0, 250.0, -30.0)
 
@@ -106,7 +106,7 @@ class TestMachining:
 
     def test_machining_str_drilling(self):
         """Test HOPSMachining __str__ with drilling operation."""
-        tool = MachiningTool(ToolCallType.DRILLER, 3)
+        tool = MachiningTool(3, ToolCallType.DRILLER)
         plane = FreePlane(50.0, 100.0, 0.0, 0.0, 0.0)
         op = DrillingOperation(100.0, 200.0, -30.0, depth=50.0, diameter=8.0)
 
@@ -115,14 +115,14 @@ class TestMachining:
         output = str(machining)
         assert "WZB(" in output
         assert "EBENEF(" in output
-        assert "BOHRUNG(" in output
+        assert "HorzB (" in output
 
 
 class TestHOPSJob:
     """Tests for HOPSJob class object behavior."""
 
     def test_HOPSJob_init(self):
-        \"\"\"Test HOPSJob initialization.\"\"\"
+        """Test HOPSJob initialization."""
         vars_def = VarsDefinition(1000.0, 500.0, 50.0)
         finished_part = FinishedPart(1000.0, 500.0, 50.0)
         park_mode = ParkPosition(ParkMode.AUTOMATIC, 0, 0)
@@ -137,12 +137,12 @@ class TestHOPSJob:
         assert job.header is None
 
     def test_HOPSJob_init_with_header(self):
-        \"\"\"Test HOPSJob initialization with header.\"\"\"
+        """Test HOPSJob initialization with header."""
         vars_def = VarsDefinition(1000.0, 500.0, 50.0)
         finished_part = FinishedPart(1000.0, 500.0, 50.0)
         park_mode = ParkPosition(ParkMode.AUTOMATIC, 0, 0)
         machinings = []
-        header = [\"; Test header\", \"; Another comment\"]
+        header = ["; Test header", "; Another comment"]
 
         job = HOPSJob(vars_def, finished_part, park_mode, machinings, header=header)
 

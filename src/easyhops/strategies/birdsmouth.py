@@ -67,13 +67,14 @@ class BirdsMouthStrategies:
             easy_snap_xy = EasySnapXY.FRONT_LEFT
             rotation_angle = -inclination if birdsmouth.orientation == "start" else inclination
             radius_compensation = CompensationMode.LEFT if birdsmouth.orientation == "start" else CompensationMode.RIGHT
-        elif birdsmouth.ref_side_index == (machine_ref_side_index - 1) % 4:  # Opposite side
+        elif birdsmouth.ref_side_index == (machine_ref_side_index - 1) % 4:  # Counter-clockwise adjacent side
             easy_snap_xy = EasySnapXY.REAR_LEFT
             rotation_angle = 180 + inclination if birdsmouth.orientation == "start" else 180 - inclination
             radius_compensation = CompensationMode.RIGHT if birdsmouth.orientation == "start" else CompensationMode.LEFT
         else:
             raise NotImplementedError(
-                f"Unsupported ref_side_index {birdsmouth.ref_side_index} for BirdsMouth processing. Expected {machine_ref_side_index} or {(machine_ref_side_index + 2) % 4}."
+                f"BirdsMouth on side {birdsmouth.ref_side_index} cannot be milled with side {machine_ref_side_index} up: "
+                f"it must be on a side adjacent to it ({(machine_ref_side_index + 1) % 4} or {(machine_ref_side_index - 1) % 4})."
             )
 
         if not first_cut:

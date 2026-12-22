@@ -33,6 +33,7 @@ from enum import Enum
 from enum import IntEnum
 from typing import List
 from typing import Optional
+from typing import Union
 
 # Module-level cache for HopsSystemVars numeric values (cannot live inside Enum class body)
 _hops_system_vars_cache: dict = {}
@@ -599,3 +600,56 @@ class ParkPosition:
         if match:
             return cls(mode=ParkMode(int(match.group(1))), pos_x=float(match.group(2)), pos_y=float(match.group(3)))
         raise ValueError(f"Invalid Park_V7 line: {line}")
+
+
+# ==========================================================================
+# Reading HOPS lines
+# ==========================================================================
+
+
+def split_hop_args(text: str) -> List[str]:
+    """``text`` split at the commas that are outside parentheses and quotes."""
+    parts, depth, quote, current = [], 0, False, []
+    for char in text:
+        if char == "'":
+            quote = not quote
+        elif not quote and char == "(":
+            depth += 1
+        elif not quote and char == ")":
+            depth -= 1
+        elif not quote and depth == 0 and char == ",":
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        current.append(char)
+    parts.append("".join(current).strip())
+    return parts
+
+
+def hop_call_args(line: str, name: str, count: int) -> Optional[List[str]]:
+    """The ``count`` arguments of the HOPS command ``name(...)`` on ``line``, or None when
+    ``line`` is not that command or has another number of arguments."""
+    match = re.match(rf"{re.escape(name)}\s*\((.*)\)\s*;?\s*$", line.strip())
+    if not match:
+        return None
+    args = split_hop_args(match.group(1))
+    return args if len(args) == count else None
+
+
+def hop_value(token: str) -> Union[float, str]:
+    """A HOPS argument as a number when it is one, else as the expression it is (e.g. ``-_RZ``)."""
+    try:
+        return float(token)
+    except ValueError:
+        return token.strip()
+
+
+def hop_macro_param(name: str, line: str) -> str:
+    """The value of ``name:=...`` in a macro call, with nested parentheses kept whole."""
+    match = re.search(r"\(\s*VAL\s+(.*)\)\s*;?\s*$", line.strip())
+    body = match.group(1) if match else line
+    for part in split_hop_args(body):
+        key, _, raw = part.partition(":=")
+        if key.strip() == name:
+            return raw.strip()
+    raise ValueError(f"Missing parameter '{name}' in line: {line}")

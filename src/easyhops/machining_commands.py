@@ -16,10 +16,15 @@ from .contour_commands import ContourStart
 from .hop_core import EasySnapXY
 from .hop_core import EasySnapZ
 from .hop_core import HopsSystemVars
+from .hop_core import hop_call_args
+from .hop_core import hop_macro_param
+from .hop_core import hop_value
 from .hop_macros import FreeFormPocket
 
 if TYPE_CHECKING:
     from compas_timber.fabrication import JackRafterCut
+
+
 
 
 class CompensationMode(IntEnum):
@@ -268,61 +273,33 @@ class StartPoint(MoveCommand):
             Parsed StartPoint instance
         """
         # Match 23 parameters, allowing optional whitespace after commas
-        pattern = (
-            r"SP\("
-            r"([-+]?\d+\.?\d*),\s*"  # x
-            r"([-+]?\d+\.?\d*),\s*"  # y
-            r"([-+]?\d+\.?\d*),\s*"  # z
-            r"([-+]?\d+),\s*"  # radius_compensation
-            r"([-+]?\d+),\s*"  # lead_in_mode
-            r"([-+]?\d+\.?\d*|_ANF),\s*"  # lead_in_factor
-            r"([-+]?\d+\.?\d*),\s*"  # distance_to_contour
-            r"([-+]?\d+\.?\d*),\s*"  # offset_angle
-            r"([-+]?\d+\.?\d*),\s*"  # tip_angle
-            r"([-+]?\d+),\s*"  # easy_snap_xy
-            r"([-+]?\d+),\s*"  # easy_snap_z
-            r"([-+]?\d+),\s*"  # process_mode
-            r"([-+]?\d+),\s*"  # milling_steps
-            r"([-+]?\d+\.?\d*),\s*"  # depth_per_level
-            r"([-+]?\d+\.?\d*),\s*"  # excess_depth
-            r"([-+]?\d+),\s*"  # interpolation_with_rot_axis
-            r"([-+]?\d+),\s*"  # activate_laser
-            r"([-+]?\d+),\s*"  # start_correction_above
-            r"([-+]?\d+\.?\d*),\s*"  # tilt_angle
-            r"([-+]?\d+\.?\d*),\s*"  # excess_length
-            r"([-+]?\d+),\s*"  # axial_lead_in_out
-            r"([-+]?\d+\.?\d*),\s*"  # axial_distance
-            r"([-+]?\d+\.?\d*)"  # distance_to_view
-            r"\)"
-        )
-
-        match = re.match(pattern, line.strip())
-        if match:
-            lead_in_factor = None if match.group(6) == "_ANF" else float(match.group(6))
+        a = hop_call_args(line, "SP", 23)
+        if a is not None:
+            lead_in_factor = None if a[5] == "_ANF" else hop_value(a[5])
             return cls(
-                x=float(match.group(1)),
-                y=float(match.group(2)),
-                z=float(match.group(3)),
-                radius_compensation=CompensationMode(int(match.group(4))),
-                lead_in_mode=LeadInOutMode(int(match.group(5))),
+                x=hop_value(a[0]),
+                y=hop_value(a[1]),
+                z=hop_value(a[2]),
+                radius_compensation=CompensationMode(int(float(a[3]))),
+                lead_in_mode=LeadInOutMode(int(float(a[4]))),
                 lead_in_factor=lead_in_factor,
-                distance_to_contour=float(match.group(7)),
-                offset_angle=float(match.group(8)),
-                tip_angle=float(match.group(9)),
-                easy_snap_xy=EasySnapXY(int(match.group(10))),
-                easy_snap_z=EasySnapZ(int(match.group(11))),
-                process_mode=ProcessMode(int(match.group(12))),
-                milling_steps=int(match.group(13)),
-                depth_per_level=float(match.group(14)),
-                excess_depth=float(match.group(15)),
-                interpolation_with_rot_axis=bool(int(match.group(16))),
-                activate_laser=bool(int(match.group(17))),
-                start_correction_above=bool(int(match.group(18))),
-                tilt_angle=float(match.group(19)),
-                excess_length=float(match.group(20)),
-                axial_lead_in_out=bool(int(match.group(21))),
-                axial_distance=float(match.group(22)),
-                distance_to_view=float(match.group(23)),
+                distance_to_contour=hop_value(a[6]),
+                offset_angle=hop_value(a[7]),
+                tip_angle=hop_value(a[8]),
+                easy_snap_xy=EasySnapXY(int(float(a[9]))),
+                easy_snap_z=EasySnapZ(int(float(a[10]))),
+                process_mode=ProcessMode(int(float(a[11]))),
+                milling_steps=int(float(a[12])),
+                depth_per_level=hop_value(a[13]),
+                excess_depth=hop_value(a[14]),
+                interpolation_with_rot_axis=bool(int(float(a[15]))),
+                activate_laser=bool(int(float(a[16]))),
+                start_correction_above=bool(int(float(a[17]))),
+                tilt_angle=hop_value(a[18]),
+                excess_length=hop_value(a[19]),
+                axial_lead_in_out=bool(int(float(a[20]))),
+                axial_distance=hop_value(a[21]),
+                distance_to_view=hop_value(a[22]),
             )
         raise ValueError(f"Invalid SP line: {line}")
 
@@ -393,26 +370,15 @@ class G01(MoveCommand):
             Parsed G01 instance
         """
         # Match 6 parameters, allowing optional whitespace after commas
-        pattern = (
-            r"G01\("
-            r"([-+]?\d+\.?\d*),\s*"  # x
-            r"([-+]?\d+\.?\d*),\s*"  # y
-            r"([-+]?\d+\.?\d*),\s*"  # z
-            r"([-+]?\d+\.?\d*),\s*"  # corner_radius
-            r"([-+]?\d+),\s*"  # easy_snap_xy
-            r"([-+]?\d+)"  # easy_snap_z
-            r"\)"
-        )
-
-        match = re.match(pattern, line.strip())
-        if match:
+        a = hop_call_args(line, "G01", 6)
+        if a is not None:
             return cls(
-                x=float(match.group(1)),
-                y=float(match.group(2)),
-                z=float(match.group(3)),
-                corner_radius=float(match.group(4)),
-                easy_snap_xy=EasySnapXY(int(match.group(5))),
-                easy_snap_z=EasySnapZ(int(match.group(6))),
+                x=hop_value(a[0]),
+                y=hop_value(a[1]),
+                z=hop_value(a[2]),
+                corner_radius=hop_value(a[3]),
+                easy_snap_xy=EasySnapXY(int(float(a[4]))),
+                easy_snap_z=EasySnapZ(int(float(a[5]))),
             )
         raise ValueError(f"Invalid G01 line: {line}")
 
@@ -490,32 +456,18 @@ class G02M(MoveCommand):
             Parsed G02M instance
         """
         # Match 9 parameters, allowing optional whitespace after commas
-        pattern = (
-            r"G02M\("
-            r"([-+]?\d+\.?\d*),\s*"  # x
-            r"([-+]?\d+\.?\d*),\s*"  # y
-            r"([-+]?\d+\.?\d*),\s*"  # z
-            r"([-+]?\d+\.?\d*),\s*"  # mx
-            r"([-+]?\d+\.?\d*),\s*"  # my
-            r"([-+]?\d+\.?\d*),\s*"  # corner_radius
-            r"([-+]?\d+),\s*"  # easy_snap_xy
-            r"([-+]?\d+),\s*"  # easy_snap_z
-            r"([-+]?\d+)"  # easy_snap_center
-            r"\)"
-        )
-
-        match = re.match(pattern, line.strip())
-        if match:
+        a = hop_call_args(line, "G02M", 9)
+        if a is not None:
             return cls(
-                x=float(match.group(1)),
-                y=float(match.group(2)),
-                z=float(match.group(3)),
-                mx=float(match.group(4)),
-                my=float(match.group(5)),
-                corner_radius=float(match.group(6)),
-                easy_snap_xy=EasySnapXY(int(match.group(7))),
-                easy_snap_z=EasySnapZ(int(match.group(8))),
-                easy_snap_center=int(match.group(9)),
+                x=hop_value(a[0]),
+                y=hop_value(a[1]),
+                z=hop_value(a[2]),
+                mx=hop_value(a[3]),
+                my=hop_value(a[4]),
+                corner_radius=hop_value(a[5]),
+                easy_snap_xy=EasySnapXY(int(float(a[6]))),
+                easy_snap_z=EasySnapZ(int(float(a[7]))),
+                easy_snap_center=int(float(a[8])),
             )
         raise ValueError(f"Invalid G02M line: {line}")
 
@@ -593,32 +545,18 @@ class G03M(MoveCommand):
             Parsed G03M instance
         """
         # Match 9 parameters, allowing optional whitespace after commas
-        pattern = (
-            r"G03M\("
-            r"([-+]?\d+\.?\d*),\s*"  # x
-            r"([-+]?\d+\.?\d*),\s*"  # y
-            r"([-+]?\d+\.?\d*),\s*"  # z
-            r"([-+]?\d+\.?\d*),\s*"  # mx
-            r"([-+]?\d+\.?\d*),\s*"  # my
-            r"([-+]?\d+\.?\d*),\s*"  # corner_radius
-            r"([-+]?\d+),\s*"  # easy_snap_xy
-            r"([-+]?\d+),\s*"  # easy_snap_z
-            r"([-+]?\d+)"  # easy_snap_center
-            r"\)"
-        )
-
-        match = re.match(pattern, line.strip())
-        if match:
+        a = hop_call_args(line, "G03M", 9)
+        if a is not None:
             return cls(
-                x=float(match.group(1)),
-                y=float(match.group(2)),
-                z=float(match.group(3)),
-                mx=float(match.group(4)),
-                my=float(match.group(5)),
-                corner_radius=float(match.group(6)),
-                easy_snap_xy=EasySnapXY(int(match.group(7))),
-                easy_snap_z=EasySnapZ(int(match.group(8))),
-                easy_snap_center=int(match.group(9)),
+                x=hop_value(a[0]),
+                y=hop_value(a[1]),
+                z=hop_value(a[2]),
+                mx=hop_value(a[3]),
+                my=hop_value(a[4]),
+                corner_radius=hop_value(a[5]),
+                easy_snap_xy=EasySnapXY(int(float(a[6]))),
+                easy_snap_z=EasySnapZ(int(float(a[7]))),
+                easy_snap_center=int(float(a[8])),
             )
         raise ValueError(f"Invalid G03M line: {line}")
 
@@ -693,7 +631,16 @@ class AngledLine(MoveCommand):
 
     @classmethod
     def from_hop_line(cls, line: str) -> "AngledLine":
-        raise NotImplementedError("Parsing WGerade from a HOPS line is not yet implemented.")
+        """Parse a ``CALL _WGerade_V5 ( VAL LAENGE:=...,WINKEL:=...,Z:=...,R:=...,ESD:=...)`` line."""
+        if not re.match(rf"CALL\s+{re.escape(cls._MACRO_NAME)}", line.strip()):
+            raise ValueError(f"Not a {cls._MACRO_NAME} line: {line}")
+        return cls(
+            length=hop_value(hop_macro_param("LAENGE", line)),
+            angle=hop_value(hop_macro_param("WINKEL", line)),
+            z=hop_value(hop_macro_param("Z", line)),
+            corner_radius=hop_value(hop_macro_param("R", line)),
+            easy_snap_z=EasySnapZ(int(float(hop_macro_param("ESD", line)))),
+        )
 
 
 class EndPoint(MoveCommand):
@@ -727,7 +674,8 @@ class EndPoint(MoveCommand):
         self.reverse_direction = reverse_direction
 
     def _to_hop_line(self):
-        return f"EP({self.lead_out_mode},{self.lead_out_factor},{int(self.reverse_direction)})"
+        factor = HopsSystemVars.LEAD_IN_OUT_FACTOR if self.lead_out_factor is None else self.lead_out_factor
+        return f"EP({self.lead_out_mode},{factor},{int(self.reverse_direction)})"
 
     @classmethod
     def from_hop_line(cls, line: str) -> "EndPoint":
@@ -743,22 +691,12 @@ class EndPoint(MoveCommand):
         :class:`EndPoint`
             Parsed EndPoint instance
         """
-        # Match 3 parameters, allowing optional whitespace after commas
-        pattern = (
-            r"EP\("
-            r"([-+]?\d+),\s*"  # lead_out_mode
-            r"([-+]?\d+\.?\d*|_ANF),\s*"  # lead_out_factor
-            r"([-+]?\d+)"  # reverse_direction
-            r"\)"
-        )
-
-        match = re.match(pattern, line.strip())
-        if match:
-            lead_out_factor = None if match.group(2) == "_ANF" else float(match.group(2))
+        a = hop_call_args(line, "EP", 3)
+        if a is not None:
             return cls(
-                lead_out_mode=LeadInOutMode(int(match.group(1))),
-                lead_out_factor=lead_out_factor,
-                reverse_direction=bool(int(match.group(3))),
+                lead_out_mode=LeadInOutMode(int(float(a[0]))),
+                lead_out_factor=None if a[1] == "_ANF" else hop_value(a[1]),  # None: the tool's _ANF
+                reverse_direction=bool(int(float(a[2]))),
             )
         raise ValueError(f"Invalid EP line: {line}")
 
@@ -1641,10 +1579,7 @@ class SawingLengthAngleOperation(OperationCommand):
         """Parse a CALL _saege_lae_wi_V7 line into a SawingLengthAngleOperation."""
 
         def _get(name: str, s: str) -> str:
-            m = re.search(rf"{name}:=([^,)]+)", s)
-            if not m:
-                raise ValueError(f"Missing parameter '{name}' in line: {s}")
-            return m.group(1).strip()
+            return hop_macro_param(name, s)
 
         def _float(name: str, s: str) -> float:
             return float(_get(name, s))
@@ -1673,7 +1608,7 @@ class SawingLengthAngleOperation(OperationCommand):
             sx=_float("SX", s),
             sy=_float("SY", s),
             sz=_float("SZ", s),
-            length=length("LAENGE", s),
+            length=length,
             angle=_float("SCHNITTWINKEL", s),
             z_level=_float("EZ", s),
             radius_compensation=CompensationMode(_int("BL", s)),
@@ -1740,16 +1675,6 @@ class DrillingOperation(OperationCommand):
         easy_snap_z: Optional[EasySnapZ] = EasySnapZ.RELATIVE,
     ):
         super().__init__()
-        self._x = None
-        self._y = None
-        self._z = None
-        self._diameter = None
-        self._depth = None
-        self._drilling_flags = None
-        self._rotation = None
-        self._tilt = None
-        self._easy_snap_xy = None
-        self._easy_snap_z = None
 
         self.x = x
         self.y = y
@@ -1764,135 +1689,6 @@ class DrillingOperation(OperationCommand):
 
     def __repr__(self) -> str:
         return f"DrillingOperation(pos=({self.x:.1f},{self.y:.1f},{self.z:.1f}), depth={self.depth}, ø={self.diameter})"
-
-    # @property
-    # def x(self) -> float:
-    #     """X-coordinate of the drill position."""
-    #     return self._x
-
-    # @x.setter
-    # def x(self, value: float):
-    #     if not isinstance(value, (int, float)):
-    #         raise TypeError(f"x must be a number, got {type(value).__name__}")
-    #     self._x = float(value)
-
-    # @property
-    # def y(self) -> float:
-    #     """Y-coordinate of the drill position."""
-    #     return self._y
-
-    # @y.setter
-    # def y(self, value: float):
-    #     if not isinstance(value, (int, float)):
-    #         raise TypeError(f"y must be a number, got {type(value).__name__}")
-    #     self._y = float(value)
-
-    # @property
-    # def z(self) -> float:
-    #     """Z-coordinate of the drill position."""
-    #     return self._z
-
-    # @z.setter
-    # def z(self, value: float):
-    #     if not isinstance(value, (int, float)):
-    #         raise TypeError(f"z must be a number, got {type(value).__name__}")
-    #     self._z = float(value)
-
-    # @property
-    # def diameter(self) -> Optional[float]:
-    #     """Drill bit diameter in mm."""
-    #     return self._diameter
-
-    # @diameter.setter
-    # def diameter(self, value: Optional[float]):
-    #     if value is not None:
-    #         if not isinstance(value, (int, float)):
-    #             raise TypeError(f"diameter must be a number or None, got {type(value).__name__}")
-    #         if value <= 0:
-    #             raise ValueError(f"diameter must be positive, got {value}")
-    #     self._diameter = float(value) if value is not None else None
-
-    # @property
-    # def depth(self) -> float:
-    #     """Drilling depth in mm."""
-    #     return self._depth
-
-    # @depth.setter
-    # def depth(self, value: float):
-    #     if not isinstance(value, (int, float)):
-    #         raise TypeError(f"depth must be a number, got {type(value).__name__}")
-    #     self._depth = float(value)
-
-    # @property
-    # def drilling_flags(self) -> int:
-    #     """Additional drilling options as bitwise flags."""
-    #     return self._drilling_flags
-
-    # @drilling_flags.setter
-    # def drilling_flags(self, value: int):
-    #     if not isinstance(value, int):
-    #         raise TypeError(f"drilling_flags must be int, got {type(value).__name__}")
-    #     self._drilling_flags = value
-
-    # @property
-    # def rotation(self) -> float:
-    #     """Rotation angle for angled drilling (0 < rotation < 180 degrees)."""
-    #     return self._rotation
-
-    # @rotation.setter
-    # def rotation(self, value: float):
-    #     if not isinstance(value, (int, float)):
-    #         raise TypeError(f"rotation must be a number, got {type(value).__name__}")
-    #     if not 0 <= value <= 180:
-    #         raise ValueError(f"rotation must be between 0 and 180 degrees, got {value}")
-    #     self._rotation = float(value)
-
-    # @property
-    # def tilt(self) -> float:
-    #     """Tilt angle for angled drilling (0 < tilt < 90 degrees)."""
-    #     return self._tilt
-
-    # @tilt.setter
-    # def tilt(self, value: float):
-    #     if not isinstance(value, (int, float)):
-    #         raise TypeError(f"tilt must be a number, got {type(value).__name__}")
-    #     if not -90 <= value <= 90:
-    #         raise ValueError(f"tilt must be between -90 and 90 degrees, got {value}")
-    #     self._tilt = float(value)
-
-    # @property
-    # def easy_snap_xy(self) -> int:
-    #     """Corner snap mode for XY movement (0-9)."""
-    #     return self._easy_snap_xy
-
-    # @easy_snap_xy.setter
-    # def easy_snap_xy(self, value):
-    #     if isinstance(value, EasySnapXY):
-    #         value = value.value
-    #     elif not isinstance(value, int):
-    #         raise TypeError(f"easy_snap_xy must be EasySnapXY enum or int, got {type(value).__name__}")
-
-    #     if not 0 <= value <= 9:
-    #         raise ValueError(f"easy_snap_xy must be between 0 and 9, got {value}")
-
-    #     self._easy_snap_xy = value
-
-    # @property
-    # def easy_snap_z(self) -> int:
-    #     """Z-axis reference mode for depth calculations (0-2)."""
-    #     return self._easy_snap_z
-
-    # @easy_snap_z.setter
-    # def easy_snap_z(self, value):
-    #     if isinstance(value, EasySnapZ):
-    #         value = value.value
-    #     elif not isinstance(value, int):
-    #         raise TypeError(f"easy_snap_z must be EasySnapZ enum or int, got {type(value).__name__}")
-
-    #     if not 0 <= value <= 2:
-    #         raise ValueError(f"easy_snap_z must be between 0 and 2, got {value}")
-
-    #     self._easy_snap_z = value
 
     @classmethod
     def from_hop_line(cls, line: str) -> "DrillingOperation":
@@ -1909,32 +1705,20 @@ class DrillingOperation(OperationCommand):
             Parsed DrillingOperation instance
 
         """
-        s = line.strip()
-        pattern = (
-            rf"{re.escape(cls._MACRO_NAME)}\s*"
-            r"\(([-+]?\d+\.?\d*),([-+]?\d+\.?\d*),([-+]?\d+\.?\d*),"
-            r"([-+]?\d+\.?\d*|_WZD),([-+]?\d+\.?\d*),([-+]?\d+),"
-            r"([-+]?\d+\.?\d*),([-+]?\d+\.?\d*),"
-            r"([-+]?\d+),([-+]?\d+),[-+]?\d+,[-+]?\d+\)"
-        )
-        match = re.match(pattern, s)
-        if not match:
+        a = hop_call_args(line, cls._MACRO_NAME, 12)
+        if a is None:
             raise ValueError(f"Not a {cls._MACRO_NAME} line: {line}")
-
-        diameter_raw = match.group(4)
-        diameter = None if diameter_raw == "_WZD" else float(diameter_raw)
-
         return cls(
-            x=float(match.group(1)),
-            y=float(match.group(2)),
-            z=float(match.group(3)),
-            diameter=diameter,
-            depth=float(match.group(5)),
-            drilling_flags=int(match.group(6)),
-            tilt=float(match.group(7)),
-            rotation=float(match.group(8)),
-            easy_snap_xy=EasySnapXY(int(match.group(9))),
-            easy_snap_z=EasySnapZ(int(match.group(10))),
+            x=hop_value(a[0]),
+            y=hop_value(a[1]),
+            z=hop_value(a[2]),
+            diameter=None if a[3] == "_WZD" else hop_value(a[3]),
+            depth=hop_value(a[4]),
+            drilling_flags=int(float(a[5])),
+            tilt=hop_value(a[6]),
+            rotation=hop_value(a[7]),
+            easy_snap_xy=EasySnapXY(int(float(a[8]))),
+            easy_snap_z=EasySnapZ(int(float(a[9]))),
         )
 
     def _to_hop_line(self) -> str:
@@ -2389,13 +2173,10 @@ class SawYOperation(OperationCommand):
         """Parse a CALL _saege_y_V7 line into a SawYOperation."""
 
         def _get(name: str, s: str) -> str:
-            m = re.search(rf"{name}:=([^,)]+)", s)
-            if not m:
-                raise ValueError(f"Missing parameter '{name}' in line: {s}")
-            return m.group(1).strip()
+            return hop_macro_param(name, s)
 
-        def _float(name: str, s: str) -> float:
-            return float(_get(name, s))
+        def _float(name: str, s: str) -> Union[float, str]:
+            return hop_value(_get(name, s))
 
         def _int(name: str, s: str) -> int:
             return int(float(_get(name, s)))

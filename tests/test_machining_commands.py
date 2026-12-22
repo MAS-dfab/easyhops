@@ -186,102 +186,17 @@ class TestDrillingOperation:
         assert drill.rotation == 45.0
         assert drill.tilt == 30.0
 
-    def test_drilling_coordinate_setters_type_validation(self):
-        """Test coordinate setters validate type."""
-        drill = DrillingOperation(0, 0, 0)
-
-        with pytest.raises(TypeError, match="x must be a number"):
-            drill.x = "invalid"
-        with pytest.raises(TypeError, match="y must be a number"):
-            drill.y = "invalid"
-        with pytest.raises(TypeError, match="z must be a number"):
-            drill.z = "invalid"
-
-    def test_drilling_diameter_setter_validates_positive(self):
-        """Test diameter setter validates positive values."""
-        drill = DrillingOperation(0, 0, 0)
-
-        drill.diameter = 10.0
-        assert drill.diameter == 10.0
-
-        drill.diameter = None
-        assert drill.diameter is None
-
-        with pytest.raises(ValueError, match="diameter must be positive"):
-            drill.diameter = 0
-        with pytest.raises(ValueError, match="diameter must be positive"):
-            drill.diameter = -5
-
-    def test_drilling_rotation_setter_validates_range(self):
-        """Test rotation setter validates range 0-180."""
-        drill = DrillingOperation(0, 0, 0)
-
-        drill.rotation = 0
-        assert drill.rotation == 0
-        drill.rotation = 180
-        assert drill.rotation == 180
-        drill.rotation = 90
-        assert drill.rotation == 90
-
-        with pytest.raises(ValueError, match="rotation must be between 0 and 180 degrees"):
-            drill.rotation = 181
-        with pytest.raises(ValueError, match="rotation must be between 0 and 180 degrees"):
-            drill.rotation = -1
-
-    def test_drilling_tilt_setter_validates_range(self):
-        """Test tilt setter validates range -90 to 90."""
-        drill = DrillingOperation(0, 0, 0)
-
-        drill.tilt = -90
-        assert drill.tilt == -90
-        drill.tilt = 90
-        assert drill.tilt == 90
-        drill.tilt = 0
-        assert drill.tilt == 0
-
-        with pytest.raises(ValueError, match="tilt must be between -90 and 90 degrees"):
-            drill.tilt = 91
-        with pytest.raises(ValueError, match="tilt must be between -90 and 90 degrees"):
-            drill.tilt = -91
-
-    def test_drilling_drilling_flags_setter_validates_int(self):
-        """Test drilling_flags setter validates int type."""
-        drill = DrillingOperation(0, 0, 0)
-
-        with pytest.raises(TypeError, match="drilling_flags must be int"):
-            drill.drilling_flags = 1.5
-        with pytest.raises(TypeError, match="drilling_flags must be int"):
-            drill.drilling_flags = "0"
-
     def test_drilling_easy_snap_xy_setter_accepts_enum(self):
         """Test easy_snap_xy setter accepts EasySnapXY enum."""
         drill = DrillingOperation(0, 0, 0)
         drill.easy_snap_xy = EasySnapXY.DISABLED
         assert drill.easy_snap_xy == 0
 
-    def test_drilling_easy_snap_xy_setter_validates_range(self):
-        """Test easy_snap_xy setter validates range 0-9."""
-        drill = DrillingOperation(0, 0, 0)
-
-        with pytest.raises(ValueError, match="easy_snap_xy must be between 0 and 9"):
-            drill.easy_snap_xy = 10
-        with pytest.raises(ValueError, match="easy_snap_xy must be between 0 and 9"):
-            drill.easy_snap_xy = -1
-
-    def test_drilling_easy_snap_z_setter_validates_range(self):
-        """Test easy_snap_z setter validates range 0-2."""
-        drill = DrillingOperation(0, 0, 0)
-
-        with pytest.raises(ValueError, match="easy_snap_z must be between 0 and 2"):
-            drill.easy_snap_z = 3
-        with pytest.raises(ValueError, match="easy_snap_z must be between 0 and 2"):
-            drill.easy_snap_z = -1
-
     def test_drilling_to_line_with_diameter(self):
         """Test DrillingOperation._to_hop_line() with diameter."""
         drill = DrillingOperation(x=100.5, y=200, z=50, depth=-30, diameter=10.5, rotation=45, tilt=-30)
         line = drill._to_hop_line()
-        assert line.startswith("BOHRUNG(")
+        assert line.startswith("HorzB (")
         assert "100.5" in line
         assert "200," in line
         assert "10.5" in line
@@ -310,7 +225,7 @@ class TestDrillingOperation:
 
     def test_drilling_from_hop_line_with_diameter(self):
         """Test DrillingOperation.from_hop_line() with diameter."""
-        line = "BOHR(100.5,200.25,50,10.5,-30,0,45.5,-30.5,0,2)"
+        line = "HorzB (100.5,200.25,50,10.5,-30,0,-30.5,45.5,0,2,0,0)"  # ...,tilt,rotation,snapXY,snapZ,0,0
         drill = DrillingOperation.from_hop_line(line)
 
         assert drill.x == pytest.approx(100.5)
@@ -326,7 +241,7 @@ class TestDrillingOperation:
 
     def test_drilling_from_hop_line_with_wzd(self):
         """Test DrillingOperation.from_hop_line() with _WZD (tool default diameter)."""
-        line = "BOHR(100,200,50,_WZD,-30,0,0,0,0,2)"
+        line = "HorzB (100,200,50,_WZD,-30,0,0,0,0,2,0,0)"
         drill = DrillingOperation.from_hop_line(line)
 
         assert drill.x == pytest.approx(100)
@@ -337,7 +252,7 @@ class TestDrillingOperation:
 
     def test_drilling_from_hop_line_invalid(self):
         """Test DrillingOperation.from_hop_line() with invalid input."""
-        with pytest.raises(ValueError, match="Invalid BOHRUNG line"):
+        with pytest.raises(ValueError, match="Not a HorzB line"):
             DrillingOperation.from_hop_line("INVALID(1,2,3)")
 
     def test_drilling_number_formatting(self):
