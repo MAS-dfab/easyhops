@@ -41,3 +41,5 @@ data/HOPMacros/*
 venv/
 env/
 ENV/
+# Machine, clamp and tool geometry copied from a Campus install (vendor files, see data/machine/README.md)
+data/machine/*/
