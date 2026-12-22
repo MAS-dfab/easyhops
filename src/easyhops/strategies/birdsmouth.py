@@ -17,6 +17,7 @@ from ..machining_commands import StartPoint
 from ..tool_library import CastorD61
 from ..tool_library import MachiningTool
 from ..work_planes import FreePlane
+from .geometry import birdsmouth_face_lengths
 
 if TYPE_CHECKING:
     from compas_timber.fabrication import BirdsMouth
@@ -80,8 +81,9 @@ class BirdsMouthStrategies:
         if not first_cut:
             radius_compensation = CompensationMode.RIGHT if radius_compensation == CompensationMode.LEFT else CompensationMode.LEFT
 
-        riser_length = birdsmouth.user_attributes["riser_length"] * 1000
-        tread_length = birdsmouth.user_attributes["tread_length"] * 1000
+        # The pass layout follows the face lengths across the notch: face 1 sets the depth passes,
+        # face 2 (first cut) or face 1 (second cut) the width passes.
+        riser_length, tread_length = birdsmouth_face_lengths(birdsmouth)
 
         step_area = 0.5 * riser_length * tread_length
         tool_area = tool.diameter * tool.max_depth

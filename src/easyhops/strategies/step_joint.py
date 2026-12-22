@@ -19,6 +19,7 @@ from ..tool_library import CastorD61
 from ..tool_library import MachiningTool
 from ..work_planes import FreePlane
 from ..work_planes import WorkPlane
+from .geometry import step_joint_heel_angle
 
 if TYPE_CHECKING:
     from compas_timber.fabrication import StepJoint
@@ -163,7 +164,8 @@ class StepJointStrategies:
         # ------------------------------------------------------------------ #
         # Block 3 — EBENEF, heel face (right compensation), multi-pass        #
         # ------------------------------------------------------------------ #
-        heel_angle = step_joint.user_attributes.get("heel_angle", None)
+        # the joint sits on a side adjacent to the machine's top side: its section depth is the view's Y
+        heel_angle = step_joint_heel_angle(step_joint, HopsSystemVars.Y_DIM.numeric)
 
         # heel_to_step_dx = abs((HopsSystemVars.Y_DIM - heel_dy - step_joint.step_depth) / math.cos(math.radians(180 - heel_angle)))
         # n_passes = max(1, math.ceil(heel_to_step_dx / tool.max_depth))

@@ -4,6 +4,7 @@ import math
 from typing import TYPE_CHECKING
 from typing import List
 from typing import Optional
+from typing import Tuple
 
 from compas.tolerance import TOL
 
@@ -25,6 +26,7 @@ from ..machining_commands import StartPoint
 from ..tool_library import CastorD61
 from ..tool_library import MachiningTool
 from ..work_planes import FreePlane
+from .geometry import double_cut_face_lengths
 
 if TYPE_CHECKING:
     from compas_timber.fabrication import DoubleCut
@@ -211,6 +213,8 @@ class DoubleCutStrategies:
         first_cut: bool = True,
         engagement_ratio: float = 0.5,
         avoid_splintering: bool = False,
+        step_depth: Optional[float] = None,
+        face_lengths: Optional[Tuple[float, float]] = None,
     ) -> "List[HOPSMachining]":
         """Create HOPSMachining instances for a milling operation derived from a DoubleCut processing.
 
@@ -234,6 +238,13 @@ class DoubleCutStrategies:
             Z-level. The pre-pass approaches from the exit edge in the opposite direction and
             bites in by one tool radius (_WZR), severing wood fibers before the main cut.
             Defaults to False.
+        step_depth : float, optional
+            Depth of the step (mm) along the beam axis. It belongs to the joint, not to the DoubleCut
+            parameters; the two face lengths follow from it as ``step_depth / |cos(angle_i)|``.
+        face_lengths : tuple of float, optional
+            The two face lengths (mm, face 1 then face 2) on the reference side, given directly.
+            Needed when a face runs across the beam (angle 90), where no step depth determines it.
+            Takes precedence over ``step_depth``.
 
         Returns:
         --------
@@ -247,17 +258,22 @@ class DoubleCutStrategies:
         if double_cut.angle_1 == 0.1:
             first_cut = True  # hack to determine first vs second cut in the case of 90 degree cuts, since the angle is not correctly exported from BTLx (0.1 instead of 0.0)
 
+        if face_lengths is None:
+            if step_depth is None:
+                raise ValueError("DoubleCut milling needs the step depth or the two face lengths: neither is a DoubleCut parameter.")
+            face_lengths = double_cut_face_lengths(double_cut, step_depth)
+        face_1, face_2 = face_lengths
+
+        # tread: the milled face; riser: the other face, which sets the depth passes
         if first_cut:
             angle = double_cut.angle_1
             inclination = double_cut.inclination_1
-            riser_length = double_cut.user_attributes["tread_length"] * 1000
-            tread_length = double_cut.user_attributes["riser_length"] * 1000
+            riser_length, tread_length = face_2, face_1
             radius_compensation = CompensationMode.RIGHT if double_cut.orientation == "end" else CompensationMode.LEFT
         else:
             angle = double_cut.angle_2
             inclination = double_cut.inclination_2
-            riser_length = double_cut.user_attributes["riser_length"] * 1000
-            tread_length = double_cut.user_attributes["tread_length"] * 1000
+            riser_length, tread_length = face_1, face_2
             radius_compensation = CompensationMode.RIGHT if double_cut.orientation == "start" else CompensationMode.LEFT
 
         angle = 0.0 if angle == 0.1 else angle  # NOTE: hack in BTLx export to avoid issues with 90 degree cuts
