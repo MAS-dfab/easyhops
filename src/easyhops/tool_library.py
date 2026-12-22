@@ -248,6 +248,14 @@ class MachiningTool(ToolCommand):
         diameter = getattr(self, "diameter", None)
         return diameter / 2.0 if diameter is not None else None
 
+    # @property
+    # def max_depth(self) -> Optional[float]:
+    #     """Maximum cutting depth in mm. Should be set for each specific tool."""
+    #     max_depth = getattr(self, "MaxDepth", None)
+    #     if not max_depth:
+    #         max_depth = getattr(self, "UsableLength", None)
+    #     return max_depth
+
     def _to_hop_line(self) -> str:
         """Return HOPS tool command string."""
         cmd_prefix = self.tool_type.value
@@ -496,6 +504,7 @@ class SaegeD350(MachiningTool):
 
         self.max_depth = 110.0
         self.diameter = 350.0
+        self.width = 3.2
 
 
 class CastorD61(MachiningTool):

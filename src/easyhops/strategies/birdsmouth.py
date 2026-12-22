@@ -103,6 +103,7 @@ class BirdsMouthStrategies:
                 y=-HopsSystemVars.Z_DIM,
                 radius_compensation=CompensationMode.RIGHT if radius_compensation == CompensationMode.LEFT else CompensationMode.LEFT,
                 lead_in_mode=LeadInOutMode.LINEAR,
+                lead_in_factor="_ANF*2/3",
             ),
             moves=[G01(x=0.0, y=HopsSystemVars.TOOL_RADIUS, z=0.0, easy_snap_xy=EasySnapXY.RELATIVE)],
             end_point=EndPoint(lead_out_mode=LeadInOutMode.LATERAL),
