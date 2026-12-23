@@ -8,7 +8,9 @@ The plan holds the decisions a person makes for one beam, as plain data:
   `default_plan` never adds one.
 - per setup, the machine's console positions (K1..K6) and the clamps on them;
 - its **steps**: one per processing, in machining order, each in a setup and with the name
-  of the strategy that turns it into HOPS (see `STRATEGIES`).
+  of the strategy that turns it into HOPS (see `STRATEGIES`) and its settings;
+- its **tool changes**, between the steps: each step is machined with the last tool changed to
+  before it (`active_tool`), across the flip too.
   Another package, such as the CAM package, adds strategies with `register_strategy`;
   easyhops never imports it.
 
@@ -45,10 +47,17 @@ from .plan import run_step
 from .plan import set_supports
 from .plan import split_step
 from .plan import step_work_plane
-from .plan import set_tool
 from .plan import strategy_option
 from .plan import unflip
 from .plan import unsplit_step
+from .plan import ToolChange
+from .plan import active_tool
+from .plan import add_tool_change
+from .plan import default_tool_changes
+from .plan import move_tool_change
+from .plan import remove_tool_change
+from .plan import set_params
+from .plan import set_tool_change
 
 __all__ = [
     "LONG_SIDES",
@@ -78,8 +87,15 @@ __all__ = [
     "set_supports",
     "split_step",
     "step_work_plane",
-    "set_tool",
     "strategy_option",
     "unflip",
     "unsplit_step",
+    "ToolChange",
+    "active_tool",
+    "add_tool_change",
+    "default_tool_changes",
+    "move_tool_change",
+    "remove_tool_change",
+    "set_params",
+    "set_tool_change",
 ]

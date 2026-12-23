@@ -938,6 +938,21 @@ class ToolLibrary:
         number (drill head spindles, the laser), which :meth:`get_tool` leaves out."""
         return list(self._tool_data)
 
+    def machining_tool(self, number: int) -> MachiningTool:
+        """The tool HOPS calls ``number``, with the numbers a strategy reads from its tool: its
+        cutting edge's diameter, max. depth (the usable length where the file gives none) and, for a
+        saw blade, its width. Raises ValueError when the file has no such tool."""
+        for data in self._tool_data:
+            edge = next((e for e in data.cutting_edges if e.id == number), None)
+            if edge is not None and data.tool_type is not None:
+                tool = MachiningTool(tool_type=data.tool_type, position=number, name=data.name)
+                tool.diameter = edge.diameter
+                tool.max_depth = edge.max_depth or edge.usable_length
+                if data.tool_type == ToolCallType.SAW:
+                    tool.width = edge.saw_thickness
+                return tool
+        raise ValueError("The machine's tool file has no cutting tool {}.".format(number))
+
     def _parse_too_file(self, too_path: Path):
         # Parse .too file and populate tool library.
 

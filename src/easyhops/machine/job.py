@@ -46,8 +46,9 @@ def dimensions(beam, plan) -> tuple:
     return getattr(beam, "blank_length", beam.length), width, height
 
 
-def build_job(beam, plan):
-    """The HOPS job for ``beam`` machined as ``plan`` says.
+def build_job(beam, plan, library=None):
+    """The HOPS job for ``beam`` machined as ``plan`` says, with the machine's tool ``library``
+    for a step whose tool is not its strategy's own (see `run_step`).
 
     Each step goes through its strategy (`run_step`) with its setup's ``machine_ref_side_index`` and
     its ``params``, setup by setup in plan order, with `flip_stop` before setup 2.
@@ -65,7 +66,7 @@ def build_job(beam, plan):
     from ..plan.plan import check
     from ..plan.plan import run_step
 
-    errors = [w for w in check(beam, plan) if w.level == "error"]
+    errors = [w for w in check(beam, plan, library) if w.level == "error"]
     if errors:
         raise PlanError(_refusal(beam, plan, errors))
     unplaced = [str(i + 1) for i, s in enumerate(plan.setups) if len(s.consoles) != 6]
@@ -88,7 +89,7 @@ def build_job(beam, plan):
                 continue
             processing = beam.features[step.processing]
             try:
-                machinings, _ = run_step(beam, plan, number)  # its warnings were accepted: check found no errors
+                machinings, _ = run_step(beam, plan, number, library)  # its warnings were accepted: check found no errors
                 job.add(machinings)
             except (ValueError, NotImplementedError) as error:
                 where = f"step {number + 1} ({processing.PROCESSING_NAME}, {step.strategy})"
@@ -107,9 +108,11 @@ def write_beam(beam, plan, machine, folder, hop_dir: str = "") -> List[Path]:
     ``hop_dir`` is the folder Campus finds the .hop in, written into the layout; default ``folder``.
     Returns the two paths. Raises `PlanError` as `build_job` does, before writing anything.
     """
+    from ..tool_library import ToolLibrary
     from .jlx import write_layout
 
-    job = build_job(beam, plan)
+    tool_file = getattr(machine, "tool_file", None)
+    job = build_job(beam, plan, ToolLibrary(tool_file) if tool_file else None)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     stem = file_stem(plan.beam)
@@ -127,6 +130,7 @@ def export_plan_file(path, machine=None) -> List[Path]:
 
     from ..plan.plan import PlanError
     from ..plan.plan import beam_name
+    from ..plan.plan import default_tool_changes
     from ..plan.plan import matches
     from ..plan.plan import read_plan_file
     from .layout import load_machine
@@ -142,6 +146,8 @@ def export_plan_file(path, machine=None) -> List[Path]:
         if plan is None or not matches(beam, plan):
             print(f"{name}: no plan for its processings in {path.name}; skipped.")
             continue
+        if plan.steps and not plan.tool_changes:  # written before tool changes existed
+            plan = default_tool_changes(beam, plan)
         try:
             written += write_beam(beam, plan, machine, path.parent)
         except PlanError as error:

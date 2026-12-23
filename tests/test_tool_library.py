@@ -560,3 +560,12 @@ def test_tool_data_marks_what_is_not_a_cutting_tool(toy_library):
     assert laser.tool_type is None
     assert laser.cutting_edges == ()
     assert laser.to_data()["tool_type"] is None
+
+
+def test_machining_tool_carries_what_strategies_read():
+    library = ToolLibrary()
+    saw, castor = library.machining_tool(201), library.machining_tool(503)
+    assert (saw.position, saw.tool_type, saw.diameter, saw.max_depth, saw.width) == (201, ToolCallType.SAW, 350.0, 110.0, 3.2)
+    assert castor.diameter == pytest.approx(61.014) and castor.max_depth == 150.0
+    with pytest.raises(ValueError, match="no cutting tool 12345"):
+        library.machining_tool(12345)

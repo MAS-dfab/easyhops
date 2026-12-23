@@ -20,12 +20,37 @@ from ..work_planes import WorkPlane
 #: A beam's long sides, by compas_timber ``ref_side_index``. 4 and 5 are its end faces.
 LONG_SIDES = (0, 1, 2, 3)
 
+#: Settings of the easyhops strategies that have any, as `STRATEGIES` ``params`` declare them.
+_ENGAGEMENT = {
+    "name": "engagement_ratio",
+    "label": "engagement",
+    "help": "share of the tool's chip area (diameter × max. depth) cut per pass: less makes more passes",
+    "unit": "",
+    "default": 0.5,
+    "low": 0.05,
+    "high": 1.0,
+    "step": 0.05,
+    "type": "number",
+}
+_SPLINTERING = {
+    "name": "avoid_splintering",
+    "label": "avoid splintering",
+    "help": "a scoring pass from the exit edge before the deepest pass, so the fibres don't tear out",
+    "unit": "",
+    "default": False,
+    "type": "boolean",
+}
+
 #: The strategies each processing can be made with, by ``PROCESSING_NAME``: method names of
 #: the matching easyhops strategy class, the default first. ``macro`` marks a strategy whose
 #: toolpath HOPS computes itself, from a CALL. ``split`` marks one that can be split across the
 #: flip (`split_step`): it takes the ``depth`` to cut to below the top. ``tool_type`` is the kind of
 #: tool it machines with (a `~easyhops.tool_library.ToolCallType` name) and ``default_tool`` the HOPS
-#: number of the tool it takes when a step names none: the one the strategy's own code falls back to.
+#: number of the tool the default plan changes to for it: the one the strategy's own code falls back to.
+#: ``params`` are the settings a person may change (see `set_params`): each a dict with ``name``,
+#: ``label``, ``help``, ``unit``, ``default`` (None: the strategy decides, e.g. from the tool), ``type``
+#: (``number``, ``integer``, ``choice`` or ``boolean``), and ``low``, ``high`` and ``step`` for a
+#: number or ``choices`` for a choice.
 #: Other packages add their strategies with `register_strategy`.
 STRATEGIES: Dict[str, List[Dict[str, Any]]] = {
     "JackRafterCut": [
@@ -39,13 +64,36 @@ STRATEGIES: Dict[str, List[Dict[str, Any]]] = {
         {"name": "milling", "label": "Milling", "macro": False, "tool_type": "ROUTER", "default_tool": 503},
     ],
     "DoubleCut": [
-        {"name": "milling", "label": "Milling", "macro": False, "tool_type": "ROUTER", "default_tool": 503},
+        {
+            "name": "milling",
+            "label": "Milling",
+            "macro": False,
+            "tool_type": "ROUTER",
+            "default_tool": 503,
+            "params": [_ENGAGEMENT, _SPLINTERING],
+        },
         {"name": "pocketing", "label": "Pocketing", "macro": False, "tool_type": "ROUTER", "default_tool": 503},
     ],
-    "BirdsMouth": [{"name": "milling", "label": "Milling", "macro": False, "tool_type": "ROUTER", "default_tool": 503}],
+    "BirdsMouth": [
+        {
+            "name": "milling",
+            "label": "Milling",
+            "macro": False,
+            "tool_type": "ROUTER",
+            "default_tool": 503,
+            "params": [_ENGAGEMENT, _SPLINTERING],
+        }
+    ],
     "StepJoint": [{"name": "milling", "label": "Milling", "macro": False, "tool_type": "ROUTER", "default_tool": 503}],
     "LongitudinalCut": [
-        {"name": "contouring", "label": "Contouring", "macro": False, "tool_type": "ROUTER", "default_tool": 503}
+        {
+            "name": "contouring",
+            "label": "Contouring",
+            "macro": False,
+            "tool_type": "ROUTER",
+            "default_tool": 503,
+            "params": [dict(_ENGAGEMENT, help="share of the tool's max. depth cut per pass: less makes more passes")],
+        }
     ],
     "Drilling": [
         {"name": "drilling", "label": "Drilling", "macro": True, "tool_type": "ROUTER", "default_tool": 607},
@@ -75,9 +123,10 @@ def register_strategy(processing_name: str, entry: Dict[str, Any], run: Callable
     plan naming one is refused by `check`.
 
     ``run(beam, processing, machine_ref_side_index, tool, params)`` returns the step's machinings,
-    as an easyhops strategy does; ``tool`` is the step's HOPS tool number (None: the entry's
-    ``default_tool``) and ``params`` its settings. It raises ValueError when it refuses and may warn `MachiningWarning` s. ``first``
-    makes it the processing's default strategy.
+    as an easyhops strategy does; ``tool`` is the step's `active_tool` (a HOPS number) and
+    ``params`` its settings. It raises ValueError when it refuses and may warn `MachiningWarning` s.
+    The entry's ``params``, if any, declare the settings a person may change (see `STRATEGIES`).
+    ``first`` makes it the processing's default strategy.
     """
     missing = [k for k in _ENTRY_KEYS if k not in entry]
     if missing:
@@ -147,9 +196,9 @@ class Setup:
 class Step:
     """One processing, machined in ``setup`` (an index into the plan's setups) with ``strategy``.
 
-    ``strategy`` is None when no strategy exists for the processing yet. ``tool`` (the HOPS number
-    of a machine tool, e.g. 503) and ``params`` are what the strategy is given beyond the
-    processing; empty means its defaults.
+    ``strategy`` is None when no strategy exists for the processing yet. ``params`` are the
+    settings the strategy is given beyond the processing (see `set_params`); empty means its
+    defaults. The tool is not the step's: it comes from the plan's tool changes (`active_tool`).
 
     ``half`` is 1 or 2 for a cut split across the flip (see `split_step`): each half is made from
     its own setup's top, to half the depth and `SPLIT_OVERLAP` more. ``accepted_warnings`` are the
@@ -159,7 +208,6 @@ class Step:
     processing: int
     setup: int = 0
     strategy: Optional[str] = None
-    tool: Optional[int] = None
     params: Dict[str, Any] = field(default_factory=dict)
     half: Optional[int] = None
     accepted_warnings: List[str] = field(default_factory=list)
@@ -169,7 +217,6 @@ class Step:
             "processing": self.processing,
             "setup": self.setup,
             "strategy": self.strategy,
-            "tool": self.tool,
             "params": dict(self.params),
             "half": self.half,
             "accepted_warnings": list(self.accepted_warnings),
@@ -181,7 +228,6 @@ class Step:
             processing=int(data["processing"]),
             setup=int(data.get("setup", 0)),
             strategy=data.get("strategy"),
-            tool=None if data.get("tool") is None else int(data["tool"]),
             params=dict(data.get("params", {})),
             half=data.get("half"),
             accepted_warnings=list(data.get("accepted_warnings", [])),
@@ -189,12 +235,31 @@ class Step:
 
 
 @dataclass
+class ToolChange:
+    """A change to the machine tool HOPS calls ``tool`` (e.g. 503), before ``plan.steps[at]``;
+    ``at`` equal to the number of steps puts it after the last. Every step after it uses that tool,
+    up to the next change, across the flip too."""
+
+    tool: int
+    at: int
+
+    def to_data(self) -> dict:
+        return {"tool": self.tool, "at": self.at}
+
+    @classmethod
+    def from_data(cls, data: dict) -> "ToolChange":
+        return cls(tool=int(data["tool"]), at=int(data["at"]))
+
+
+@dataclass
 class BeamPlan:
-    """How one beam is machined: its setups and its steps, in machining order."""
+    """How one beam is machined: its setups, its steps in machining order, and the tool changes
+    between them (in order of ``at``; of two at one place, the later wins)."""
 
     beam: str
     setups: List[Setup]
     steps: List[Step]
+    tool_changes: List[ToolChange] = field(default_factory=list)
 
     @property
     def flipped(self) -> bool:
@@ -205,14 +270,18 @@ class BeamPlan:
             "beam": self.beam,
             "setups": [s.to_data() for s in self.setups],
             "steps": [s.to_data() for s in self.steps],
+            "tool_changes": [c.to_data() for c in self.tool_changes],
         }
 
     @classmethod
     def from_data(cls, data: dict) -> "BeamPlan":
+        """The plan from its data. A plan written before tool changes existed has none: see
+        `default_tool_changes`."""
         return cls(
             beam=data["beam"],
             setups=[Setup.from_data(s) for s in data["setups"]],
             steps=[Step.from_data(s) for s in data["steps"]],
+            tool_changes=[ToolChange.from_data(c) for c in data.get("tool_changes", [])],
         )
 
     def ordered_steps(self) -> List[Step]:
@@ -284,7 +353,82 @@ def default_plan(beam, name: Optional[str] = None, machine_ref_side_index: Optio
     up = machine_side(beam) if machine_ref_side_index is None else machine_ref_side_index
     steps = [Step(processing=index, strategy=_default_strategy(p)) for index, p in enumerate(beam.features)]
     steps.sort(key=lambda s: _ORDER.get(beam.features[s.processing].PROCESSING_NAME, _ORDER_UNLISTED))
-    return BeamPlan(beam=name if name is not None else getattr(beam, "name", ""), setups=[Setup(up)], steps=steps)
+    plan = BeamPlan(beam=name if name is not None else getattr(beam, "name", ""), setups=[Setup(up)], steps=steps)
+    return default_tool_changes(beam, plan)
+
+
+def default_tool_changes(beam, plan: BeamPlan) -> BeamPlan:
+    """``plan`` with its tool changes made again from its strategies' default tools: a change
+    wherever the next step's default tool differs from the one before. A step without a strategy
+    changes nothing. Also how a plan written before tool changes existed gets them."""
+    new = _copy(plan)
+    new.tool_changes = []
+    current = None
+    for i, step in enumerate(new.steps):
+        option = strategy_option(beam.features[step.processing].PROCESSING_NAME, step.strategy) if 0 <= step.processing < len(beam.features) else None
+        tool = (option or {}).get("default_tool")
+        if tool is not None and tool != current:
+            new.tool_changes.append(ToolChange(tool, i))
+            current = tool
+    return new
+
+
+def active_tool(plan: BeamPlan, step: int) -> Optional[int]:
+    """The HOPS number of the tool step ``step`` is machined with: the last tool change before it,
+    or None when there is none."""
+    tool = None
+    for change in plan.tool_changes:
+        if change.at <= step:
+            tool = change.tool
+    return tool
+
+
+# The timeline: the steps and the tool changes as one sequence, for the edits that move steps.
+
+
+def _sequence(plan: BeamPlan) -> list:
+    """The plan's steps and tool changes (its own objects) in timeline order."""
+    changes = sorted(plan.tool_changes, key=lambda c: c.at)
+    items, k = [], 0
+    for i, step in enumerate(plan.steps):
+        while k < len(changes) and changes[k].at <= i:
+            items.append(changes[k])
+            k += 1
+        items.append(step)
+    return items + changes[k:]
+
+
+def _by_setup(items: list) -> list:
+    """``items`` grouped by setup, in order within each: a tool change goes with the step after it."""
+    keys, following = [], float("inf")  # changes after the last step stay at the end
+    for item in reversed(items):
+        if isinstance(item, Step):
+            following = item.setup
+        keys.append(following)
+    keys.reverse()
+    return [items[i] for i in sorted(range(len(items)), key=lambda i: (keys[i], i))]
+
+
+def _place(plan: BeamPlan, items: list) -> None:
+    """Set ``plan``'s steps and tool changes from the timeline sequence ``items``."""
+    steps, changes = [], []
+    for item in items:
+        if isinstance(item, Step):
+            steps.append(item)
+        else:
+            changes.append(ToolChange(item.tool, len(steps)))
+    plan.steps, plan.tool_changes = steps, changes
+
+
+def _tool_before(items: list, at: int) -> Optional[int]:
+    """The tool active at place ``at`` of ``items``: the last change before it, or None."""
+    return next((i.tool for i in reversed(items[:at]) if isinstance(i, ToolChange)), None)
+
+
+def _position(items: list, at: int) -> int:
+    """Where in ``items`` step ``at`` is (after the tool changes before it); the end past the last step."""
+    steps = [i for i, item in enumerate(items) if isinstance(item, Step)]
+    return steps[at] if at < len(steps) else len(items)
 
 
 def _strategy(processing, name: Optional[str]):
@@ -319,13 +463,17 @@ def _seed(beam, machine_ref_side_index: int) -> float:
     return height
 
 
-def run_step(beam, plan: BeamPlan, step: int) -> Tuple[list, List[MachiningWarning]]:
+def run_step(beam, plan: BeamPlan, step: int, library=None) -> Tuple[list, List[MachiningWarning]]:
     """Make step ``step``'s machinings with its strategy, and return them with the `MachiningWarning` s raised.
 
     The part's dimensions are seeded for its setup's side up. A half of a split cut is made to half
     the depth and `SPLIT_OVERLAP` more, or as deep as the tool reaches: it must reach the middle,
     where the halves meet. A registered strategy (`register_strategy`) is made by its own function.
-    Raises what the strategy raises when it refuses.
+
+    The step is made with its `active_tool`. An easyhops strategy given its own default tool makes
+    it with its built-in tool, as always; given another, it gets that tool's numbers from
+    ``library``, the machine's `~easyhops.tool_library.ToolLibrary`, which is then needed.
+    Raises what the strategy raises when it refuses, and `PlanError` for a tool it can't be given.
     """
     s = plan.steps[step]
     processing = beam.features[s.processing]
@@ -334,11 +482,16 @@ def run_step(beam, plan: BeamPlan, step: int) -> Tuple[list, List[MachiningWarni
     kwargs = dict(s.params)
     if s.half is not None:
         kwargs.update(depth=height / 2 + SPLIT_OVERLAP, min_depth=height / 2)
+    tool = active_tool(plan, step)
     run = _REGISTERED.get((processing.PROCESSING_NAME, s.strategy))
+    if run is None and tool is not None and tool != (strategy_option(processing.PROCESSING_NAME, s.strategy) or {}).get("default_tool"):
+        if library is None:
+            raise PlanError("Tool {} is not this strategy's own: making it needs the machine's tool library.".format(tool))
+        kwargs["tool"] = library.machining_tool(tool)
     with _warnings.catch_warnings(record=True) as caught:
         _warnings.simplefilter("always", MachiningWarning)
         if run is not None:
-            machinings = run(beam, processing, up, s.tool, kwargs)
+            machinings = run(beam, processing, up, tool, kwargs)
         else:
             machinings = _strategy(processing, s.strategy)(processing, machine_ref_side_index=up, **kwargs)
     raised = []
@@ -365,12 +518,12 @@ def _halves(plan: BeamPlan, steps: List[int]) -> Optional[str]:
     return None
 
 
-def check(beam, plan: BeamPlan) -> List[PlanWarning]:
+def check(beam, plan: BeamPlan, library=None) -> List[PlanWarning]:
     """What is wrong or worth a look in ``plan`` for ``beam``, step by step.
 
-    Each step that passes the plan's own checks is also made with its strategy (`run_step`): a
-    strategy's refusal is an error, and so is a `MachiningWarning` until the user accepts it
-    (`accept_warning`), after which it stays as a warning.
+    Each step that passes the plan's own checks is also made with its strategy (`run_step`, with
+    ``library``, the machine's tool library): a strategy's refusal is an error, and so is a
+    `MachiningWarning` until the user accepts it (`accept_warning`), after which it stays as a warning.
     """
     warnings: List[PlanWarning] = []
     if not 1 <= len(plan.setups) <= 2:
@@ -420,10 +573,13 @@ def check(beam, plan: BeamPlan) -> List[PlanWarning]:
         if planes is not None and plane not in planes:
             warnings.append(PlanWarning("error", _refusal(strategy.__qualname__, processing, up, plane, planes), i))
             continue
+        if active_tool(plan, i) is None:
+            warnings.append(PlanWarning("error", "{} has no tool: add a tool change before it in the timeline.".format(name), i))
+            continue
         if problem:
             continue
         try:
-            _, raised = run_step(beam, plan, i)
+            _, raised = run_step(beam, plan, i, library)
         except (ValueError, NotImplementedError) as error:
             warnings.append(PlanWarning("error", "{} {} refuses it: {}".format(name, step.strategy, error), i))
             continue
@@ -470,7 +626,7 @@ def unflip(plan: BeamPlan, keep: int = 1) -> BeamPlan:
         raise PlanError("The plan has no flip to remove.")
     new = _copy(plan)
     new.setups = [new.setups[keep]]
-    new.steps = [s for s in new.steps if s.half != 2]
+    _place(new, [i for i in _sequence(new) if not (isinstance(i, Step) and i.half == 2)])
     for step in new.steps:
         step.setup = 0
         step.half = None
@@ -482,7 +638,8 @@ def split_step(plan: BeamPlan, step: int, beam) -> BeamPlan:
 
     Each half is made from its own setup's top, to half the section's depth and `SPLIT_OVERLAP` more
     (at least to the middle), so a cut deeper than the tool reaches goes through. Needs a flipped plan and a strategy that can
-    be split (``split`` in `STRATEGIES`).
+    be split (``split`` in `STRATEGIES`). Half 2 is made with half 1's tool: where another is active
+    there, a tool change comes before it, and one back after it.
     """
     if not 0 <= step < len(plan.steps):
         raise PlanError("There is no step {}.".format(step))
@@ -496,22 +653,41 @@ def split_step(plan: BeamPlan, step: int, beam) -> BeamPlan:
         raise PlanError("{} {} can't be split across the flip.".format(name, current.strategy))
     new = _copy(plan)
     new.steps[step].half = 1
+    tool = active_tool(new, step)
     other = Step.from_data(dict(new.steps[step].to_data(), setup=1 - current.setup, half=2, accepted_warnings=[]))
-    first_of_other = next((i for i, s in enumerate(new.steps) if s.setup == other.setup), len(new.steps))
-    new.steps.insert(first_of_other, other)
-    new.steps = new.ordered_steps()
+    start_of_other = next((i for i, s in enumerate(new.steps) if s.setup >= other.setup), len(new.steps))
+    items = _sequence(new)
+    at = _position(items, start_of_other)
+    added = [other]
+    if _tool_before(items, at) != tool:
+        while at > 0 and isinstance(items[at - 1], ToolChange):  # before the changes there: they are the next steps'
+            at -= 1
+        before = _tool_before(items, at)
+        if tool is not None and tool != before:
+            added.insert(0, ToolChange(tool, 0))
+        if before is not None and before != tool and at < len(items) and isinstance(items[at], Step):
+            added.append(ToolChange(before, 0))  # back to the tool the next steps had
+    items[at:at] = added
+    _place(new, _by_setup(items))
     return new
 
 
 def unsplit_step(plan: BeamPlan, step: int) -> BeamPlan:
-    """Make split cut ``step`` (either half) one step again, where its half 1 is."""
+    """Make split cut ``step`` (either half) one step again, where its half 1 is. Of the tool
+    changes around half 2, which now follow each other, the last stays."""
     if not 0 <= step < len(plan.steps):
         raise PlanError("There is no step {}.".format(step))
     if plan.steps[step].half is None:
         raise PlanError("This step is not split.")
     processing = plan.steps[step].processing
     new = _copy(plan)
-    new.steps = [s for s in new.steps if not (s.processing == processing and s.half == 2)]
+    items = _sequence(new)
+    at = next(i for i, item in enumerate(items) if isinstance(item, Step) and item.processing == processing and item.half == 2)
+    del items[at]
+    while 0 < at < len(items) and isinstance(items[at - 1], ToolChange) and isinstance(items[at], ToolChange):
+        del items[at - 1]  # never used: the change after it follows at once
+        at -= 1
+    _place(new, items)
     for s in new.steps:
         if s.processing == processing:
             s.half = None
@@ -528,32 +704,40 @@ def accept_warning(plan: BeamPlan, step: int, code: str, accepted: bool = True) 
     return new
 
 
-def move_step(plan: BeamPlan, step: int, to: int, setup: Optional[int] = None) -> BeamPlan:
+def move_step(plan: BeamPlan, step: int, to: int, setup: Optional[int] = None, before_tool_change: bool = False) -> BeamPlan:
     """Move step ``step`` to position ``to`` of the steps, and into ``setup`` if given.
 
     The steps stay grouped by setup: a step dropped among another setup's steps joins that setup
-    unless ``setup`` says otherwise.
+    unless ``setup`` says otherwise. The tool changes stay where they are among the other steps;
+    the step lands after the tool changes at ``to``, or before them with ``before_tool_change``.
     """
     if not 0 <= step < len(plan.steps):
         raise PlanError("There is no step {}.".format(step))
     if setup is not None and not 0 <= setup < len(plan.setups):
         raise PlanError("There is no setup {}.".format(setup + 1))
     new = _copy(plan)
-    moved = new.steps.pop(step)
-    to = max(0, min(to, len(new.steps)))
+    moved = new.steps[step]
+    rest = [s for s in new.steps if s is not moved]
+    items = [i for i in _sequence(new) if i is not moved]
+    to = max(0, min(to, len(rest)))
     if setup is None:
-        neighbour = new.steps[to - 1] if to > 0 else (new.steps[0] if new.steps else None)
+        neighbour = rest[to - 1] if to > 0 else (rest[0] if rest else None)
         if neighbour is not None:
             moved.setup = neighbour.setup
     else:
         moved.setup = setup
-    new.steps.insert(to, moved)
-    new.steps = new.ordered_steps()
+    at = _position(items, to)
+    if before_tool_change:
+        while at > 0 and isinstance(items[at - 1], ToolChange):
+            at -= 1
+    items.insert(at, moved)
+    _place(new, _by_setup(items))
     return new
 
 
 def set_strategy(plan: BeamPlan, step: int, strategy: str, beam=None) -> BeamPlan:
-    """Machine step ``step`` with ``strategy``; checked against `STRATEGIES` when ``beam`` is given."""
+    """Machine step ``step`` with ``strategy``; checked against `STRATEGIES` when ``beam`` is given.
+    Its settings go back to the new strategy's defaults."""
     if not 0 <= step < len(plan.steps):
         raise PlanError("There is no step {}.".format(step))
     if beam is not None:
@@ -562,41 +746,127 @@ def set_strategy(plan: BeamPlan, step: int, strategy: str, beam=None) -> BeamPla
         if strategy not in options:
             raise PlanError("{} has no strategy '{}'. Choose one of: {}.".format(name, strategy, ", ".join(options) or "none yet"))
     new = _copy(plan)
-    if beam is not None:
-        name = beam.features[plan.steps[step].processing].PROCESSING_NAME
-        before = strategy_option(name, plan.steps[step].strategy) or {}
-        if before.get("tool_type") != strategy_option(name, strategy)["tool_type"]:
-            new.steps[step].tool = None  # a tool of another kind does not fit the new strategy
     new.steps[step].strategy = strategy
     new.steps[step].params = {}
     return new
 
 
-def set_tool(plan: BeamPlan, step: int, tool: Optional[int], beam=None, library=None) -> BeamPlan:
-    """Machine step ``step`` with the machine tool HOPS calls ``tool`` (None: the strategy's default).
+def _number(value, what: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise PlanError("{} is a number, not {!r}.".format(what, value))
+    return value
 
-    With ``beam`` and ``library`` (the machine's `~easyhops.tool_library.ToolLibrary`), the tool is
-    checked: it must be one of the machine's, of the kind the step's strategy machines with.
-    """
+
+def _checked_value(param: Dict[str, Any], value):
+    """``value`` for the setting ``param`` declares, or `PlanError` saying why it can't be."""
+    label = param.get("label") or param["name"]
+    what = label[:1].upper() + label[1:]
+    kind = param.get("type", "number")
+    if kind == "boolean":
+        if not isinstance(value, bool):
+            raise PlanError("{} is on or off, not {!r}.".format(what, value))
+        return value
+    if kind == "choice":
+        choices = list(param.get("choices", []))
+        if value not in choices:
+            raise PlanError("{} is one of {}, not {!r}.".format(what, ", ".join(str(c) for c in choices), value))
+        return value
+    value = _number(value, what)
+    if kind == "integer":
+        if value != int(value):
+            raise PlanError("{} is a whole number, not {}.".format(what, value))
+        value = int(value)
+    low, high = param.get("low"), param.get("high")
+    unit = " {}".format(param["unit"]) if param.get("unit") else ""
+    if low is not None and value < low:
+        raise PlanError("{} is at least {:g}{}; {:g} is less.".format(what, low, unit, value))
+    if high is not None and value > high:
+        raise PlanError("{} is at most {:g}{}; {:g} is more.".format(what, high, unit, value))
+    return value
+
+
+def set_params(plan: BeamPlan, step: int, params: Dict[str, Any], beam) -> BeamPlan:
+    """Change step ``step``'s settings: each name in ``params`` to its value, or back to the
+    strategy's default for None. Only the settings its strategy declares (``params`` in
+    `STRATEGIES`), and only values in their range, are taken; anything else is refused, saying why."""
     if not 0 <= step < len(plan.steps):
         raise PlanError("There is no step {}.".format(step))
-    if tool is not None and beam is not None and library is not None:
-        name = beam.features[plan.steps[step].processing].PROCESSING_NAME
-        option = strategy_option(name, plan.steps[step].strategy)
-        if option is None:
-            raise PlanError("Choose a strategy for {} before its tool.".format(name))
+    name = beam.features[plan.steps[step].processing].PROCESSING_NAME
+    option = strategy_option(name, plan.steps[step].strategy)
+    if option is None:
+        raise PlanError("Choose a strategy for {} before its settings.".format(name))
+    declared = {p["name"]: p for p in option.get("params", [])}
+    new = _copy(plan)
+    values = new.steps[step].params
+    for key, value in params.items():
+        if key not in declared:
+            known = ", ".join(declared) or "none"
+            raise PlanError("{} of {} has no setting '{}' (it has: {}).".format(option["label"], name, key, known))
+        if value is None:
+            values.pop(key, None)
+        else:
+            values[key] = _checked_value(declared[key], value)
+    return new
+
+
+def _checked_tool(tool, library) -> int:
+    """``tool`` as a HOPS number, checked against the machine's ``library`` when given."""
+    if isinstance(tool, bool) or not isinstance(tool, int):
+        raise PlanError("A tool is a HOPS tool number, such as 503; not {!r}.".format(tool))
+    if library is not None:
         found = next((t for t in library.tool_data if any(e.id == tool for e in t.cutting_edges)), None)
         if found is None:
             raise PlanError("The machine has no tool {}.".format(tool))
-        kind = found.tool_type.name if found.tool_type else None
-        if kind != option["tool_type"]:
-            raise PlanError(
-                "{} ({}) is not a {} tool; {} of {} machines with one.".format(
-                    found.name, tool, option["tool_type"].lower(), option["label"].lower(), name
-                )
-            )
+        if found.tool_type is None:
+            raise PlanError("{} ({}) is not a cutting tool: HOPS can't change to it.".format(found.name, tool))
+    return tool
+
+
+def _tool_change(plan: BeamPlan, index: int) -> None:
+    if not 0 <= index < len(plan.tool_changes):
+        raise PlanError("There is no tool change {}.".format(index + 1))
+
+
+def add_tool_change(plan: BeamPlan, at: int, tool: int, library=None) -> BeamPlan:
+    """Change to tool ``tool`` (a HOPS number) before step ``at`` (the number of steps: after the
+    last); checked against the machine's tool ``library`` when given."""
+    if not 0 <= at <= len(plan.steps):
+        raise PlanError("There is no step {} to change the tool before.".format(at + 1))
+    tool = _checked_tool(tool, library)
     new = _copy(plan)
-    new.steps[step].tool = None if tool is None else int(tool)
+    items = _sequence(new)
+    items.insert(_position(items, at), ToolChange(tool, at))
+    _place(new, items)
+    return new
+
+
+def set_tool_change(plan: BeamPlan, index: int, tool: int, library=None) -> BeamPlan:
+    """Make tool change ``index`` change to tool ``tool`` instead."""
+    _tool_change(plan, index)
+    tool = _checked_tool(tool, library)
+    new = _copy(plan)
+    new.tool_changes[index].tool = tool
+    return new
+
+
+def move_tool_change(plan: BeamPlan, index: int, at: int) -> BeamPlan:
+    """Move tool change ``index`` to before step ``at`` (the number of steps: after the last)."""
+    _tool_change(plan, index)
+    if not 0 <= at <= len(plan.steps):
+        raise PlanError("There is no step {} to change the tool before.".format(at + 1))
+    new = _copy(plan)
+    moved = new.tool_changes[index]
+    items = [i for i in _sequence(new) if i is not moved]
+    items.insert(_position(items, at), moved)
+    _place(new, items)
+    return new
+
+
+def remove_tool_change(plan: BeamPlan, index: int) -> BeamPlan:
+    """Take tool change ``index`` away: the steps after it keep the tool before it."""
+    _tool_change(plan, index)
+    new = _copy(plan)
+    del new.tool_changes[index]
     return new
 
 
@@ -652,7 +922,7 @@ def plan_file_text(source: str, plans: List[BeamPlan], file_name: str = "plan.py
     for plan in plans:
         data = plan.to_data()
         lines += ["    {!r}: {{".format(plan.beam), "        'beam': {!r},".format(data["beam"])]
-        for key in ("setups", "steps"):
+        for key in ("setups", "steps", "tool_changes"):
             lines.append("        {!r}: [".format(key))
             lines += ["            {!r},".format(item) for item in data[key]]
             lines.append("        ],")

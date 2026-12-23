@@ -32,7 +32,7 @@ class ToyStrategies:
 @pytest.fixture(autouse=True)
 def toy_strategy(monkeypatch):
     monkeypatch.setattr(strategies, "ToyStrategies", ToyStrategies, raising=False)
-    monkeypatch.setitem(STRATEGIES, "Toy", [{"name": "cut", "label": "Cut", "macro": False}])
+    monkeypatch.setitem(STRATEGIES, "Toy", [{"name": "cut", "label": "Cut", "macro": False, "tool_type": "ROUTER", "default_tool": 503}])
 
 
 def toy_beam(*features):
