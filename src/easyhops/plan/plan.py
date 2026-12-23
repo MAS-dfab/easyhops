@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import math
 import warnings as _warnings
 from dataclasses import dataclass
 from dataclasses import field
@@ -26,6 +27,8 @@ LONG_SIDES = (0, 1, 2, 3)
 #: flip (`split_step`): it takes the ``depth`` to cut to below the top. ``tool_type`` is the kind of
 #: tool it machines with (a `~easyhops.tool_library.ToolCallType` name) and ``default_tool`` the HOPS
 #: number of the tool it takes when a step names none: the one the strategy's own code falls back to.
+#: ``reach`` marks one that takes how deep its tool reaches (``reach``, mm: the usable length in the
+#: machine's tool file), given when the plan is run with the tool library (`run_step`).
 #: Other packages add their strategies with `register_strategy`.
 STRATEGIES: Dict[str, List[Dict[str, Any]]] = {
     "JackRafterCut": [
@@ -48,7 +51,7 @@ STRATEGIES: Dict[str, List[Dict[str, Any]]] = {
         {"name": "contouring", "label": "Contouring", "macro": False, "tool_type": "ROUTER", "default_tool": 503}
     ],
     "Drilling": [
-        {"name": "drilling", "label": "Drilling", "macro": True, "tool_type": "ROUTER", "default_tool": 607},
+        {"name": "drilling", "label": "Drilling", "macro": True, "reach": True, "tool_type": "ROUTER", "default_tool": 607},
         {"name": "pocketing", "label": "Pocketing", "macro": False, "tool_type": "ROUTER", "default_tool": 404},
     ],
     "Pocket": [{"name": "pocketing", "label": "Pocketing", "macro": False, "tool_type": "ROUTER", "default_tool": 503}],
@@ -58,6 +61,18 @@ STRATEGIES: Dict[str, List[Dict[str, Any]]] = {
 def strategy_option(processing_name: str, strategy: Optional[str]) -> Optional[Dict[str, Any]]:
     """The `STRATEGIES` entry of ``strategy`` for a ``processing_name``, or None when there is none."""
     return next((o for o in STRATEGIES.get(processing_name, []) if o["name"] == strategy), None)
+
+
+def active_tool(plan: "BeamPlan", step: int) -> Optional[int]:
+    """The HOPS number of the tool step ``step`` machines with, or None when the plan names none,
+    in which case the strategy's ``default_tool`` is used."""
+    return plan.steps[step].tool
+
+
+def _machine_tool(library, tool: int):
+    """The tool HOPS calls ``tool`` in ``library`` (a `~easyhops.tool_library.ToolLibrary`) and its
+    cutting edge, ``(ToolData, CuttingEdge)``, or None when the machine has no such tool."""
+    return next(((t, e) for t in library.tool_data for e in t.cutting_edges if e.id == tool), None)
 
 
 #: The strategies other packages added (`register_strategy`): the function that makes each, by
@@ -319,13 +334,15 @@ def _seed(beam, machine_ref_side_index: int) -> float:
     return height
 
 
-def run_step(beam, plan: BeamPlan, step: int) -> Tuple[list, List[MachiningWarning]]:
+def run_step(beam, plan: BeamPlan, step: int, library=None) -> Tuple[list, List[MachiningWarning]]:
     """Make step ``step``'s machinings with its strategy, and return them with the `MachiningWarning` s raised.
 
     The part's dimensions are seeded for its setup's side up. A half of a split cut is made to half
     the depth and `SPLIT_OVERLAP` more, or as deep as the tool reaches: it must reach the middle,
     where the halves meet. A registered strategy (`register_strategy`) is made by its own function.
-    Raises what the strategy raises when it refuses.
+    With ``library`` (the machine's `~easyhops.tool_library.ToolLibrary`), a strategy marked
+    ``reach`` in `STRATEGIES` is given its tool's usable length. Raises what the strategy raises
+    when it refuses.
     """
     s = plan.steps[step]
     processing = beam.features[s.processing]
@@ -334,11 +351,16 @@ def run_step(beam, plan: BeamPlan, step: int) -> Tuple[list, List[MachiningWarni
     kwargs = dict(s.params)
     if s.half is not None:
         kwargs.update(depth=height / 2 + SPLIT_OVERLAP, min_depth=height / 2)
+    option = strategy_option(processing.PROCESSING_NAME, s.strategy) or {}
+    if library is not None and option.get("reach"):
+        found = _machine_tool(library, active_tool(plan, step) or option["default_tool"])
+        if found is not None and found[1].usable_length > 0:
+            kwargs.setdefault("reach", found[1].usable_length)
     run = _REGISTERED.get((processing.PROCESSING_NAME, s.strategy))
     with _warnings.catch_warnings(record=True) as caught:
         _warnings.simplefilter("always", MachiningWarning)
         if run is not None:
-            machinings = run(beam, processing, up, s.tool, kwargs)
+            machinings = run(beam, processing, up, active_tool(plan, step), kwargs)
         else:
             machinings = _strategy(processing, s.strategy)(processing, machine_ref_side_index=up, **kwargs)
     raised = []
@@ -365,12 +387,52 @@ def _halves(plan: BeamPlan, steps: List[int]) -> Optional[str]:
     return None
 
 
-def check(beam, plan: BeamPlan) -> List[PlanWarning]:
+def _wrong_tool(processing, option: Dict[str, Any], tool: Optional[int], library) -> Optional[str]:
+    """Why the machine tool ``tool`` can't make ``processing`` with strategy ``option`` (a `STRATEGIES`
+    entry), or None when it can or the step names no tool (its strategy's default is of its kind)."""
+    if tool is None:
+        return None
+    kind = option["tool_type"].lower()
+    found = _machine_tool(library, tool)
+    if found is None:
+        return "{} on ref side {}: the machine has no tool {}. Change to one of its {} tools before this step.".format(
+            processing.PROCESSING_NAME, _side(processing), tool, kind
+        )
+    data = found[0]
+    if data.tool_type is not None and data.tool_type.name == option["tool_type"]:
+        return None
+    actual = "a {}".format(data.tool_type.name.lower()) if data.tool_type is not None else "not a cutting tool"
+    return "{} on ref side {}: {} needs a {} tool, but tool {} ({}) is {}. Change to a {} tool before this step.".format(
+        processing.PROCESSING_NAME, _side(processing), option["label"].lower(), kind, tool, data.name, actual, kind
+    )
+
+
+def _drill_rise(beam, processing, machine_ref_side_index: int) -> Optional[float]:
+    """How steeply a drilling runs upward into the wood with ``machine_ref_side_index`` up (degrees),
+    or None when it runs level or down, or ``processing`` is not a drilling.
+
+    A hole that runs upward is drilled from below: the spindle would sit under the drill's tip.
+    """
+    if processing.PROCESSING_NAME != "Drilling":
+        return None
+    into_wood = processing.cylinder_from_params_and_element(beam).axis.direction
+    up = beam.ref_sides[machine_ref_side_index].normal
+    rise = math.degrees(math.asin(max(-1.0, min(1.0, into_wood.dot(up) / (into_wood.length * up.length)))))
+    return rise if rise > _LEVEL_TOLERANCE else None
+
+
+#: How far above level a tool may point before the plan check calls it upward (degrees).
+_LEVEL_TOLERANCE = 0.01
+
+
+def check(beam, plan: BeamPlan, library=None) -> List[PlanWarning]:
     """What is wrong or worth a look in ``plan`` for ``beam``, step by step.
 
     Each step that passes the plan's own checks is also made with its strategy (`run_step`): a
     strategy's refusal is an error, and so is a `MachiningWarning` until the user accepts it
-    (`accept_warning`), after which it stays as a warning.
+    (`accept_warning`), after which it stays as a warning. With ``library`` (the machine's
+    `~easyhops.tool_library.ToolLibrary`), a step's tool must be one of the machine's, of the kind
+    its strategy machines with, and strategies marked ``reach`` are held to how deep it reaches.
     """
     warnings: List[PlanWarning] = []
     if not 1 <= len(plan.setups) <= 2:
@@ -422,8 +484,19 @@ def check(beam, plan: BeamPlan) -> List[PlanWarning]:
             continue
         if problem:
             continue
+        option = next(o for o in options if o["name"] == step.strategy)
+        wrong = _wrong_tool(processing, option, active_tool(plan, i), library) if library is not None else None
+        if wrong:
+            warnings.append(PlanWarning("error", wrong, i))
+            continue
+        rise = _drill_rise(beam, processing, up)
+        if rise is not None:
+            remedy = "Move this step to the other setup." if plan.flipped else "Add a flip and move this step to the new setup."
+            message = "{} on ref side {} runs {:.0f}° upward into the wood with ref side {} up in setup {}: the drill would point up from below. {}"
+            warnings.append(PlanWarning("error", message.format(name, _side(processing), rise, up, step.setup + 1, remedy), i))
+            continue
         try:
-            _, raised = run_step(beam, plan, i)
+            _, raised = run_step(beam, plan, i, library)
         except (ValueError, NotImplementedError) as error:
             warnings.append(PlanWarning("error", "{} {} refuses it: {}".format(name, step.strategy, error), i))
             continue

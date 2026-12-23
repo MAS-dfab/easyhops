@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from typing import TYPE_CHECKING
 from typing import List
 from typing import Optional
@@ -9,12 +10,14 @@ from compas.tolerance import TOL
 
 from easyhops.hop_core import EasySnapXY
 from easyhops.hop_core import EasySnapZ
+from easyhops.hop_core import HopsSystemVars
 
 from ..machining_commands import DrillingOperation
 from ..machining_commands import DrillingPocketOperation
 from ..tool_library import SRSLD12
 from ..tool_library import MachiningTool
 from ..work_planes import WorkPlane
+from ._warnings import MachiningWarning
 from ._work_planes import work_planes
 
 if TYPE_CHECKING:
@@ -139,8 +142,13 @@ class DrillingStrategies:
         drilling: "Drilling",
         work_plane: WorkPlane,
         tool: Optional[MachiningTool] = None,
+        reach: Optional[float] = None,
     ) -> "List[HOPSMachining]":
         """Create a HOPSMachining instance for a drilling operation.
+
+        The hole is drilled along its axis as long as it is: to its depth, or through the part when
+        its depth is not limited. Where the drill reaches less, it drills as far as it reaches and
+        warns a `MachiningWarning` ``"too_deep"``.
 
         Parameters:
         -----------
@@ -150,6 +158,8 @@ class DrillingStrategies:
             The long side facing up on the machine (0-3).
         tool : MachiningTool, optional
             The machining tool to use; defaults to position 607.
+        reach : float, optional
+            How deep the drill reaches (mm): its usable length in the machine's tool file. None: no limit.
 
         Returns:
         --------
@@ -159,7 +169,12 @@ class DrillingStrategies:
         from ..hop_job import HOPSMachining
 
         tool = tool or MachiningTool(position=607)
-        tool_max_depth = 60.0
+        length = _hole_length(drilling, work_plane)
+        if reach is not None and length > reach:
+            rest = "make the hole shallower" if drilling.depth_limited else "drill the rest from the opposite side after a flip"
+            message = "Drilling on ref side {} is {:.0f} mm long, but the drill reaches {:.0f} mm, so {:.0f} mm stays undrilled. Choose a longer drill, or {}."
+            warnings.warn(MachiningWarning("too_deep", message.format(drilling.ref_side_index, length, reach, length - reach, rest)), stacklevel=2)
+            length = reach
 
         if work_plane == WorkPlane.TOP:
             x = drilling.start_x
@@ -169,7 +184,6 @@ class DrillingStrategies:
             tilt = -drilling.inclination
             easy_snap_xy = EasySnapXY.FRONT_LEFT
             easy_snap_z = EasySnapZ.TOP_SIDE
-            # tool_max_depth = 80.0 if TOL.is_close(drilling.inclination, 45.0) else 60.0
 
         elif work_plane == WorkPlane.FRONT:
             x = drilling.start_x
@@ -179,7 +193,6 @@ class DrillingStrategies:
             tilt = 180 - drilling.angle
             easy_snap_xy = EasySnapXY.FRONT_LEFT
             easy_snap_z = EasySnapZ.TOP_SIDE
-            # tool_max_depth = 60.0  # Limit max depth to 60mm for drilling operations on the front side, as the back side is more stable for deeper drilling
 
         elif work_plane == WorkPlane.BACK:
             x = drilling.start_x
@@ -189,13 +202,12 @@ class DrillingStrategies:
             tilt = drilling.angle
             easy_snap_xy = EasySnapXY.REAR_LEFT
             easy_snap_z = EasySnapZ.TOP_SIDE
-            # tool_max_depth = 40.0  # Limit max depth to 40mm for drilling operations on the back side, as the front side is more stable for deeper drilling
 
         drilling_operation = DrillingOperation(
             x=x,
             y=y,
             z=z,
-            depth=-tool_max_depth,
+            depth=-length,
             diameter=drilling.diameter,
             rotation=rotation,
             tilt=tilt,
@@ -205,3 +217,13 @@ class DrillingStrategies:
 
         comment = "\n".join(["; ---------------------------------", "; Drilling_Drilling", "; ---------------------------------"])
         return [HOPSMachining(tool=tool, work_plane=WorkPlane.TOP, operations=drilling_operation, comments=[comment])]
+
+
+def _hole_length(drilling: "Drilling", work_plane: WorkPlane) -> float:
+    """How long ``drilling``'s hole is along its axis (mm): to its depth below its ref side, or through
+    the part when its depth is not limited. The part's dimensions are the ones seeded for the job."""
+    if drilling.depth_limited:
+        depth = drilling.depth
+    else:  # the section seen from the hole's own side: the top's depth, or the width from FRONT and BACK
+        depth = (HopsSystemVars.Z_DIM if work_plane == WorkPlane.TOP else HopsSystemVars.Y_DIM).numeric
+    return depth / math.sin(math.radians(drilling.inclination))
