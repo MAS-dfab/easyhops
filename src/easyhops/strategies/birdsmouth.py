@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING
 from typing import List
 from typing import Optional
 
+from compas.tolerance import TOL
+
 from ..hop_core import EasySnapXY
 from ..hop_core import EasySnapZ
 from ..hop_core import HopsSystemVars
@@ -17,6 +19,8 @@ from ..machining_commands import StartPoint
 from ..tool_library import CastorD61
 from ..tool_library import MachiningTool
 from ..work_planes import FreePlane
+from ..work_planes import WorkPlane
+from ._work_planes import work_planes
 from .geometry import birdsmouth_face_lengths
 
 if TYPE_CHECKING:
@@ -27,9 +31,10 @@ if TYPE_CHECKING:
 
 class BirdsMouthStrategies:
     @staticmethod
+    @work_planes(WorkPlane.FRONT, WorkPlane.BACK)
     def milling(
         birdsmouth: "BirdsMouth",
-        machine_ref_side_index: int,
+        work_plane: WorkPlane,
         tool: Optional[MachiningTool] = None,
         first_cut: bool = False,
         engagement_ratio: float = 0.5,
@@ -41,6 +46,9 @@ class BirdsMouthStrategies:
         -----------
         birdsmouth : BirdsMouth
             The BirdsMouth processing containing the geometric information
+        machine_ref_side_index : int
+            The long side facing up on the machine (0-3). The birdsmouth must be on the front or back face:
+            the tool mills it from the side, its flank on the notch's faces.
         tool : MachiningTool, optional
             The machining tool to use; defaults to CastorD61
         first_cut : bool
@@ -61,28 +69,32 @@ class BirdsMouthStrategies:
         from ..hop_job import HOPSMachining
 
         tool = tool or CastorD61()
+        if not TOL.is_close(birdsmouth.angle, 90.0):
+            raise ValueError(
+                f"BirdsMouth.milling mills a birdsmouth whose ridge runs square to the part (angle 90) only; this one's angle is {birdsmouth.angle:g}."
+            )
+        if not TOL.is_close(birdsmouth.start_depth, birdsmouth.depth):
+            raise ValueError(
+                "BirdsMouth.milling mills a birdsmouth whose ridge runs level only; this one's ridge is "
+                f"{birdsmouth.start_depth:g} mm deep at its start and {birdsmouth.depth:g} mm at its end."
+            )
 
         inclination = birdsmouth.inclination_1 if first_cut else 180 + birdsmouth.inclination_2
 
-        if birdsmouth.ref_side_index == (machine_ref_side_index + 1) % 4:  # Clockwise adjacent side
+        if work_plane == WorkPlane.FRONT:
             easy_snap_xy = EasySnapXY.FRONT_LEFT
             rotation_angle = -inclination if birdsmouth.orientation == "start" else inclination
             radius_compensation = CompensationMode.LEFT if birdsmouth.orientation == "start" else CompensationMode.RIGHT
-        elif birdsmouth.ref_side_index == (machine_ref_side_index - 1) % 4:  # Counter-clockwise adjacent side
+        else:  # WorkPlane.BACK
             easy_snap_xy = EasySnapXY.REAR_LEFT
             rotation_angle = 180 + inclination if birdsmouth.orientation == "start" else 180 - inclination
             radius_compensation = CompensationMode.RIGHT if birdsmouth.orientation == "start" else CompensationMode.LEFT
-        else:
-            raise NotImplementedError(
-                f"BirdsMouth on side {birdsmouth.ref_side_index} cannot be milled with side {machine_ref_side_index} up: "
-                f"it must be on a side adjacent to it ({(machine_ref_side_index + 1) % 4} or {(machine_ref_side_index - 1) % 4})."
-            )
 
         if not first_cut:
             radius_compensation = CompensationMode.RIGHT if radius_compensation == CompensationMode.LEFT else CompensationMode.LEFT
 
-        # The pass layout follows the face lengths across the notch: face 1 sets the depth passes,
-        # face 2 (first cut) or face 1 (second cut) the width passes.
+        # The pass layout follows the face lengths across the notch: face 1 sets the depth passes, and the
+        # face being milled, face 1 (first cut) or face 2 (second cut), the passes across it.
         riser_length, tread_length = birdsmouth_face_lengths(birdsmouth)
 
         step_area = 0.5 * riser_length * tread_length
@@ -93,7 +105,7 @@ class BirdsMouthStrategies:
         )
         depth_per_z_pass = riser_length / n_z_passes
 
-        pass_length = tread_length if first_cut else riser_length
+        pass_length = riser_length if first_cut else tread_length
         n_x_passes = max(1, math.ceil(pass_length / tool.diameter))
         x_step = pass_length / n_x_passes
 
