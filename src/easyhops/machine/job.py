@@ -46,11 +46,12 @@ def dimensions(beam, plan) -> tuple:
     return getattr(beam, "blank_length", beam.length), width, height
 
 
-def build_job(beam, plan):
+def build_job(beam, plan, library=None):
     """The HOPS job for ``beam`` machined as ``plan`` says.
 
     Each step goes through its strategy (`run_step`) with its setup's ``machine_ref_side_index`` and
-    its ``params``, setup by setup in plan order, with `flip_stop` before setup 2.
+    its ``params``, setup by setup in plan order, with `flip_stop` before setup 2. ``library`` is the
+    machine's `~easyhops.tool_library.ToolLibrary`, which `check` and `run_step` hold the tools to.
 
     Raises `PlanError`, listing the reasons, while `check` finds errors in the plan, while a setup
     has no consoles placed, or when a strategy refuses its processing.
@@ -65,7 +66,7 @@ def build_job(beam, plan):
     from ..plan.plan import check
     from ..plan.plan import run_step
 
-    errors = [w for w in check(beam, plan) if w.level == "error"]
+    errors = [w for w in check(beam, plan, library) if w.level == "error"]
     if errors:
         raise PlanError(_refusal(beam, plan, errors))
     unplaced = [str(i + 1) for i, s in enumerate(plan.setups) if len(s.consoles) != 6]
@@ -88,7 +89,7 @@ def build_job(beam, plan):
                 continue
             processing = beam.features[step.processing]
             try:
-                machinings, _ = run_step(beam, plan, number)  # its warnings were accepted: check found no errors
+                machinings, _ = run_step(beam, plan, number, library)  # its warnings were accepted: check found no errors
                 job.add(machinings)
             except (ValueError, NotImplementedError) as error:
                 where = f"step {number + 1} ({processing.PROCESSING_NAME}, {step.strategy})"
@@ -107,9 +108,10 @@ def write_beam(beam, plan, machine, folder, hop_dir: str = "") -> List[Path]:
     ``hop_dir`` is the folder Campus finds the .hop in, written into the layout; default ``folder``.
     Returns the two paths. Raises `PlanError` as `build_job` does, before writing anything.
     """
+    from ..tool_library import ToolLibrary
     from .jlx import write_layout
 
-    job = build_job(beam, plan)
+    job = build_job(beam, plan, ToolLibrary(machine.tool_file))
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     stem = file_stem(plan.beam)

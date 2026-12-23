@@ -27,6 +27,7 @@ from .plan import Step
 from .plan import PlanWarning
 from .plan import SPLIT_OVERLAP
 from .plan import accept_warning
+from .plan import active_tool
 from .plan import beam_name
 from .plan import check
 from .plan import clamped_side
@@ -60,6 +61,7 @@ __all__ = [
     "PlanWarning",
     "SPLIT_OVERLAP",
     "accept_warning",
+    "active_tool",
     "beam_name",
     "check",
     "clamped_side",
