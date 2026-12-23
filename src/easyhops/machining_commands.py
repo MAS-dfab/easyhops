@@ -2374,3 +2374,99 @@ class DrillingPocketOperation(OperationCommand):
             easy_snap_z=_int("ESMD", s),
             laser=bool(_int("LASER", s)),
         )
+
+
+def _number(value: float) -> str:
+    text = "{:.3f}".format(value).rstrip("0").rstrip(".")
+    return "0" if text == "-0" else text
+
+
+class FiveAxisOperation:
+    """Explicit 5-axis moves, as a toolpath computed outside easyhops (the CAM package) gives them:
+    ``VSP`` at the first move, ``VG01 (x,y,z,A,B,feed)`` for every move, then ``VEP (0)``.
+
+    ``moves`` are plain data, ``(point, axis, kind, feed)`` per move, in absolute machine
+    coordinates: ``point`` is the tool tip, ``axis`` points from the tip to the holder, ``kind`` is
+    one of `FEEDS` and ``feed`` (mm/min or a HOPS variable) overrides that kind's feed, or is None.
+
+    The axis is ``Rz(A) · Rx(B) · Z``: B = 0 stands the tool upright; A = 0, B = 90 puts the
+    holder in front of the beam, the tool pointing to the back (+y). Only A = 0 is confirmed by
+    a file from the machine (`A_SIGN`); `turned` says whether A is ever not 0.
+    """
+
+    OPERATION_TYPE = "MILLING"
+
+    #: The feed of each kind of move: mm/min, or the HOPS variable of the machine's tool table.
+    FEEDS = {"rapid": "10000", "plunge": "_VE", "lead_in": "_VE", "cut": "_V", "lead_out": "_VA", "retract": "_VA"}
+
+    #: The direction of A. UNVERIFIED: every file from the machine so far has A = 0.
+    A_SIGN = 1
+
+    def __init__(self, moves, feeds: Optional[dict] = None) -> None:
+        self.moves = [(tuple(p), tuple(a), kind, feed) for p, a, kind, feed in moves]
+        if not self.moves:
+            raise ValueError("A 5-axis operation needs at least one move.")
+        self.feeds = {**self.FEEDS, **(feeds or {})}
+        unknown = sorted({kind for _, _, kind, feed in self.moves if feed is None and kind not in self.feeds})
+        if unknown:
+            raise ValueError("No feed for moves of kind {}; give one per move or in feeds.".format(", ".join(unknown)))
+
+    @classmethod
+    def angles(cls, axis) -> tuple:
+        """A and B in degrees for a tool axis pointing from tip to holder."""
+        x, y, z = axis
+        b = math.degrees(math.acos(max(-1.0, min(1.0, z))))
+        a = 0.0 if b < 1e-3 or 180 - b < 1e-3 else math.degrees(math.atan2(x, -y))
+        return cls.A_SIGN * a, b
+
+    def _where(self, point, axis) -> str:
+        a, b = self.angles(axis)
+        return ",".join([_number(c) for c in point] + [_number(a), _number(b)])
+
+    @property
+    def turned(self) -> bool:
+        """Whether any move turns the tool around z (A is not 0), a direction never checked on the machine."""
+        return any(_number(self.angles(axis)[0]) != "0" for _, axis, _, _ in self.moves)
+
+    @property
+    def lines(self) -> List[str]:
+        lines = ["VSP ({},0,0,0,0,3,1,0,0)".format(self._where(*self.moves[0][:2]))]
+        for point, axis, kind, feed in self.moves:
+            feed = feed or self.feeds[kind]
+            lines.append("VG01 ({},{})".format(self._where(point, axis), feed if isinstance(feed, str) else _number(feed)))
+        return lines + ["VEP (0)"]
+
+    def __str__(self) -> str:
+        return "\n".join(self.lines)
+
+
+def horzb_drilling(tip, axis, size, diameter: float):
+    """The HorzB macro for one straight hole, or None where it has to be 5-axis moves; and what to check.
+
+    ``tip`` is the hole's bottom (the tool tip, absolute machine coordinates), ``axis`` points from
+    the tip to the holder, ``size`` is the part's ``(DX, DY, DZ)``. The macro's point is where the
+    axis leaves the wood through the top, front or back face: x from the left, y from the front (from
+    the back for a hole entering there), z from the top down. The checks are ``(code, message)``.
+    """
+    tip, axis = [float(c) for c in tip], [float(c) for c in axis]
+    _, dy, dz = size
+    exits = [
+        (side, (plane - tip[i]) / axis[i])
+        for side, i, plane, out in (("top", 2, dz, 1), ("front", 1, 0.0, -1), ("back", 1, dy, 1))
+        if axis[i] * out > 1e-3
+    ]
+    if not exits:
+        return None, []
+    side, depth = min(exits, key=lambda e: e[1])
+    x, y, z = (t + a * depth for t, a in zip(tip, axis))
+    kw = math.degrees(math.asin(-max(-1.0, min(1.0, axis[2]))))
+    dw = 0.0 if abs(axis[2]) > 1 - 1e-9 else math.degrees(math.atan2(-axis[1], -axis[0]))
+    checks = []
+    if side != "top" and abs(z - dz / 2) > 0.01:
+        checks.append(("horzb_z", "side hole off the middle: HorzB z is assumed to count down from the top, check it"))
+    if kw < -60:
+        checks.append(("horzb_steep", "no production file has a HorzB steeper than 45 degrees, check it"))
+    x, y, z, depth, kw, dw = (round(float(v) + 0.0, 3) + 0.0 for v in (x, y - dy if side == "back" else y, dz - z, -depth, kw, dw))
+    dw = 180.0 if dw == -180 else dw
+    snap = 7 if side == "back" else 1
+    return DrillingOperation(x, y, z, depth, diameter, 0, dw, kw, snap, 2), checks
