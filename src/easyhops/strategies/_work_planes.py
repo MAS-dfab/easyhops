@@ -43,6 +43,7 @@ def work_planes(*planes: WorkPlane, reference_on_top=None):
             return body(processing, work_plane, *args, **kwargs)
 
         strategy.work_planes = planes
+        strategy.reference_on_top = reference_on_top
         strategy.__doc__ = "{}\n\nWork planes: {}.".format((body.__doc__ or "").rstrip(), ", ".join(p.name for p in planes))
         return strategy
 

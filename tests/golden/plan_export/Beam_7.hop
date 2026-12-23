@@ -1,0 +1,41 @@
+VARS
+   DX := 649.028;*VAR* Piece Length
+   DY := 60.0;*VAR* Piece Height
+   DZ := 60.0;*VAR* Piece Thickness
+   K1 := 150;*VAR* Console K1 (mm from the workpiece origin)
+   K2 := 499;*VAR* Console K2 (mm from the workpiece origin)
+   K3 := 849;*VAR* Console K3 (mm from the workpiece origin)
+   K4 := 4044;*VAR* Console K4 (mm from the workpiece origin)
+   K5 := 4344;*VAR* Console K5 (mm from the workpiece origin)
+   K6 := 4644;*VAR* Console K6 (mm from the workpiece origin)
+   RSI := 1;*VAR* ReferenceSideIndex (0-5)
+START
+
+FERTIGTEIL(DX,DY,DZ,0,0,0.000,0.000,0.000,'',0,0,0)
+
+CALL Park_V7 ( VAL MODE:=5,POSX:=0,POSY:=0)
+
+; ---------------------------------
+;JackRafterCut_Sawing
+; ---------------------------------
+WZS(201,_VE,_V,_VA,_SD,_ANF,'1')
+EBENE0()
+CALL _saege_frei_V7 ( VAL SX:=613.808,SY:=60,SZ:=0,EX:=639.029,EY:=0,EZ:=-70.858,BL:=1,EINPASSEN:=0,EL:=_ANF,AL:=_ANF,PARALLEL:=0,K:=0,KW:=-27.524,BH:=0,RITZVERSATZ:=0,ESZ:=2,ESXY1:=1,ESXY2:=1)
+
+; ---------------------------------
+;Lap_Pocketing
+; ---------------------------------
+WZF(503,_VE,_V,_VA,_SD,_ANF,'1')
+EBENEF(89.023,0,0,90.180,7.617,1,0,0)
+SP(0.0,-0.0,-24.274,2,1,_ANF,0.0,0.0,0.0,0,0,1,0,0.0,0.0,0,0,1,0.0,0.0,0,0.0,0.0)
+CALL _WGerade_V5 ( VAL LAENGE:=60.017,WINKEL:=91.360,Z:=0,R:=0,ESD:=2)
+EP(1,_ANF,0)
+
+; ---------------------------------
+;Lap_Pocketing
+; ---------------------------------
+WZF(503,_VE,_V,_VA,_SD,_ANF,'1')
+EBENEF(292.431,0,0,89.987,181.916,7,2,0)
+SP(0.0,0.0,-26.378,1,1,_ANF,0.0,0.0,0.0,0,0,0,0,0.0,0.0,0,0,1,0.0,0.0,0,0.0,0.0)
+CALL _WGerade_V5 ( VAL LAENGE:=-60.001,WINKEL:=89.621,Z:=0,R:=0,ESD:=2)
+EP(1,_ANF,0)

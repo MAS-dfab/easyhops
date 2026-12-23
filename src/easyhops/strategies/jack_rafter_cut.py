@@ -25,6 +25,7 @@ from ..tool_library import MachiningTool
 from ..tool_library import SaegeD350
 from ..work_planes import FreePlane
 from ..work_planes import WorkPlane
+from ._warnings import warn
 from ._work_planes import work_planes
 
 if TYPE_CHECKING:
@@ -81,10 +82,18 @@ class JackRafterCutStrategies:
 
     @staticmethod
     @work_planes(WorkPlane.TOP, reference_on_top=_referenced_on)
-    def sawing(jack_rafter_cut: "JackRafterCut", work_plane: WorkPlane, tool: Optional[MachiningTool] = None) -> "List[HOPSMachining]":
+    def sawing(
+        jack_rafter_cut: "JackRafterCut",
+        work_plane: WorkPlane,
+        tool: Optional[MachiningTool] = None,
+        depth: Optional[float] = None,
+        min_depth: Optional[float] = None,
+    ) -> "List[HOPSMachining]":
         """Create HOPSMachining instances for a sawing operation derived from a JackRafterCut processing.
 
         The saw cuts from the top side, so a cut referenced on another long side is first referenced on it.
+        A cut the blade can't reach the bottom of is sawn as deep as it goes, with a `MachiningWarning`
+        ``"partial_cut"`` saying how far short it stops.
 
         Parameters:
         -----------
@@ -94,6 +103,12 @@ class JackRafterCutStrategies:
             The long side facing up on the machine (0-3).
         tool : MachiningTool, optional
             The saw blade; defaults to SaegeD350.
+        depth : float, optional
+            How deep to saw below the top side (mm, measured square to it), as one half of a cut split
+            across a flip is; default the whole section and a blade width more.
+        min_depth : float, optional
+            How deep the cut must reach, when sawing to ``depth`` is more than needed (a half of a split
+            cut must reach the middle); it warns only when the saw falls short of this. Default ``depth``.
 
         Returns:
         --------
@@ -105,7 +120,22 @@ class JackRafterCutStrategies:
         tool = tool or SaegeD350()
         tool_max_depth = tool.max_depth
 
-        depth = HopsSystemVars.Z_DIM / math.sin(math.radians(jack_rafter_cut.inclination)) + tool.width
+        # the blade's depth, along its tilt: through the section and a blade width more, or as deep as asked
+        sine = math.sin(math.radians(jack_rafter_cut.inclination))
+        through = depth is None
+        must = HopsSystemVars.Z_DIM if through else (depth if min_depth is None else min_depth)
+        depth = HopsSystemVars.Z_DIM / sine + tool.width if through else depth / sine
+        if must / sine > tool_max_depth + TOL.absolute:
+            short = must - tool_max_depth * sine
+            if through:
+                target, remedy = "the far side", "Accept the partial cut, or split it across the flip."
+            else:
+                target, remedy = f"the {must:.1f} mm it must reach", "Accept the partial cut."
+            warn(
+                "partial_cut",
+                f"JackRafterCut sawing needs {must / sine:.1f} mm of blade; the saw reaches {tool_max_depth:.0f} mm, so the cut "
+                f"stops {short:.1f} mm short of {target}. {remedy}",
+            )
         dx = HopsSystemVars.Y_DIM / math.tan(math.radians(jack_rafter_cut.angle))
 
         # ex/ey derived directly from dx and Y_DIM (algebraically equivalent to the

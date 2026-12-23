@@ -9,6 +9,8 @@ from .layout import Machine
 from .layout import ZeroPoint
 from .layout import load_machine
 from .meshes import component_mesh
+from .meshes import drawing_polylines
+from .meshes import revolved_mesh
 
 __all__ = [
     "DEFAULT_CLAMP",
@@ -19,5 +21,7 @@ __all__ = [
     "Machine",
     "ZeroPoint",
     "component_mesh",
+    "drawing_polylines",
+    "revolved_mesh",
     "load_machine",
 ]

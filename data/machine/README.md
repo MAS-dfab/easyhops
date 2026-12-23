@@ -14,7 +14,7 @@ python scripts/copy_machine_assets.py "C:/Campus_V8/System" data/machine/7235C_2
 |---|---|---|
 | `definition/` | `MTManager/MDATA/7235C_219/` | `.mcd` component layout (consoles, clamps, fields), `.mac` machine parameters, `.too` the machine's tool file (UTF-16) |
 | `components/` | `MTManager/DXF/Components/` | Machine frame (`Machine/7235K_495`), console (`Traverse/7235`), console labels, stops, clamp carriers and vacuum cups (`ClampCarrier/Konsole`, `Clamp/Konsole`); `*_MW_Simu_3D.dxf` are the 3D versions |
-| `tools/` | `MTManager/DXF/Tools/_RFL/` | Tool and tool holder profiles |
+| `tools/` | `MTManager/DXF/Tools/` | The tool and tool holder side drawings the `.too` names, at the same place below `Tools/` (`_RFL/Tool/…`, `cutter_01.dxf`, …) |
 | `simulation/` | `Moduls/BetterSIM/mwsimfiles/xml/7235C_219/WoC/` | Simulation model: kinematic tree (`7235C_219.xml`) and its meshes (head, housing, consoles) |
 
 Layout facts from `definition/7235C_219.mcd`:

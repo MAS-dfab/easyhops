@@ -490,3 +490,73 @@ def test_formatting_integers_and_factor():
     assert "2800" in result
     assert "12000" in result
     assert "1.57" in result  # Should format with 2 decimals
+
+
+# ==========================================================================
+# ToolData: every tool of a .too file with its cutting edges
+# ==========================================================================
+
+_TOO = """[ToolsCount]
+Tools=2
+
+[ToolData0]
+Name=Castor
+Comment=router 100%
+GroupName=Timber
+ToolNo=27
+ToolType=0
+DrawingSide=Tools\\_RFL\\Tool\\castor.dxf
+ToolHolderDrawingSide=Tools\\_RFL\\Toolholder\\thermo.dxf
+CuttingEdgesCount=1
+
+[ToolData0CuttingEdge0]
+ID=503
+Description=Castor
+Length=231.9
+UseableLength=120
+Radius=30.5
+SawThickness=0
+RotSpeed=12000
+MinRotSpeed=8000
+MaxRotSpeed=18000
+Feedrate=6000
+MinFeedrate=500
+MaxFeedrate=10000
+MaxDepth=110
+
+[ToolData1]
+Name=LASER
+GroupName=LASER
+ToolNo=34
+ToolType=3
+DrawingSide=
+CuttingEdgesCount=0
+"""
+
+
+@pytest.fixture
+def toy_library(tmp_path):
+    path = tmp_path / "toy.too"
+    path.write_text(_TOO, encoding="utf-16")
+    return ToolLibrary(path)
+
+
+def test_tool_data_lists_every_tool_in_file_order(toy_library):
+    assert [t.name for t in toy_library.tool_data] == ["Castor", "LASER"]
+
+
+def test_tool_data_reads_the_tool_and_its_cutting_edge(toy_library):
+    castor = toy_library.tool_data[0]
+    assert (castor.group, castor.tool_no, castor.tool_type) == ("Timber", 27, ToolCallType.ROUTER)
+    assert castor.comment == "router 100%"  # read raw: a % is no interpolation
+    assert castor.drawing == "Tools\\_RFL\\Tool\\castor.dxf"
+    (edge,) = castor.cutting_edges
+    assert (edge.id, edge.diameter, edge.usable_length, edge.max_depth) == (503, 61.0, 120.0, 110.0)
+    assert edge.to_data()["rot_speed"] == [8000.0, 12000.0, 18000.0]
+
+
+def test_tool_data_marks_what_is_not_a_cutting_tool(toy_library):
+    laser = toy_library.tool_data[1]
+    assert laser.tool_type is None
+    assert laser.cutting_edges == ()
+    assert laser.to_data()["tool_type"] is None

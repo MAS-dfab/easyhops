@@ -12,6 +12,7 @@ import os
 from dataclasses import dataclass
 from dataclasses import field
 from pathlib import Path
+from pathlib import PureWindowsPath
 from typing import Dict
 from typing import List
 from typing import Optional
@@ -94,6 +95,22 @@ class Machine:
                 if candidate.exists():
                     return candidate
         return path
+
+    @property
+    def tool_file(self) -> Path:
+        """The machine's tool file (.too), copied with its definition; read it with `easyhops.tool_library.ToolLibrary`."""
+        return self.folder / "definition" / f"{self.name}.too"
+
+    def tool_drawing(self, reference: str) -> Optional[Path]:
+        """The copied drawing a tool file names (``Tools\\_RFL\\Tool\\x.dxf``, relative to Campus's
+        ``MTManager/DXF``), or None when it names none or the drawing was not found in Campus."""
+        if not reference:
+            return None
+        parts = PureWindowsPath(reference).parts
+        if parts and parts[0].lower() == "tools":
+            parts = parts[1:]
+        path = self.folder.joinpath("tools", *parts)
+        return path if path.is_file() else None
 
     def console_travel(self, console: Console) -> tuple:
         """The X range console ``console`` can be moved in."""

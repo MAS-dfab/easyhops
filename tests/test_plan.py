@@ -12,7 +12,9 @@ from easyhops.plan import flip
 from easyhops.plan import machine_side
 from easyhops.plan import move_step
 from easyhops.plan import set_strategy
+from easyhops.plan import step_work_plane
 from easyhops.plan import unflip
+from easyhops.work_planes import WorkPlane
 
 
 def proc(name, side):
@@ -35,63 +37,87 @@ def test_machine_side_avoids_a_flip_then_takes_the_busiest_side():
 
 def test_default_plan_without_processings_on_the_clamped_side_has_one_setup():
     b = beam(proc("Lap", 0), proc("JackRafterCut", 0))
-    plan = default_plan(b, up_side=0)
-    assert [s.up_side for s in plan.setups] == [0]
+    plan = default_plan(b, machine_ref_side_index=0)
+    assert [s.machine_ref_side_index for s in plan.setups] == [0]
     assert [s.processing for s in plan.steps] == [1, 0]  # the cut before the lap
     assert check(b, plan) == []
 
 
-def test_default_plan_puts_the_clamped_sides_processings_first_before_a_flip():
+def test_default_plan_never_adds_a_flip():
     b = beam(proc("Lap", 0), proc("Lap", 2))
-    plan = default_plan(b, up_side=0)
-    assert [s.up_side for s in plan.setups] == [2, 0]
-    assert [(s.processing, s.setup) for s in plan.steps] == [(1, 0), (0, 1)]
-    assert check(b, plan) == []
+    plan = default_plan(b, machine_ref_side_index=0)
+    assert [s.machine_ref_side_index for s in plan.setups] == [0]
+    assert [(s.processing, s.setup) for s in plan.steps] == [(0, 0), (1, 0)]
 
 
-def test_check_warns_about_a_processing_on_the_clamped_side():
+def test_check_refuses_a_processing_on_the_clamped_side_and_suggests_a_flip():
     b = beam(proc("Lap", 2))
-    plan = default_plan(b, up_side=0)
-    plan = unflip(plan, keep=1)
-    (warning,) = check(b, plan)
-    assert warning.level == "warning" and warning.step == 0 and "clamps" in warning.message
+    (error,) = check(b, default_plan(b, machine_ref_side_index=0))
+    assert error.level == "error" and error.step == 0
+    assert "clamps" in error.message and "Add a flip" in error.message
+    flipped = move_step(flip(default_plan(b, machine_ref_side_index=0)), step=0, to=0, setup=0)
+    assert check(b, flipped) == []
+
+
+def test_check_refuses_a_plane_the_strategy_does_not_declare():
+    # drilling declares TOP, FRONT and BACK: a drilling on the start face is refused
+    b = beam(proc("Drilling", 4))
+    plan = default_plan(b, machine_ref_side_index=0)
+    (error,) = check(b, plan)
+    assert error.level == "error" and "START" in error.message and "TOP, FRONT, BACK only" in error.message
+    assert step_work_plane(b, plan, 0) == WorkPlane.START
+
+
+def test_check_skips_the_plane_of_a_strategy_not_migrated_yet():
+    b = beam(proc("Lap", 4))  # Lap declares no work planes yet
+    assert check(b, default_plan(b, machine_ref_side_index=0)) == []
+
+
+def test_jack_rafter_sawing_reaches_the_clamped_side_through_the_top():
+    b = beam(proc("JackRafterCut", 2))
+    plan = default_plan(b, machine_ref_side_index=0)
+    assert step_work_plane(b, plan, 0) == WorkPlane.TOP
+    assert check(b, plan) == []
+    milled = set_strategy(plan, 0, "milling")
+    assert step_work_plane(b, milled, 0) is None and check(b, milled)[0].level == "error"
 
 
 def test_check_flags_a_processing_without_strategy():
     b = beam(proc("Tenon", 0))
-    plan = default_plan(b, up_side=0)
+    plan = default_plan(b, machine_ref_side_index=0)
     assert plan.steps[0].strategy is None
     assert [w.level for w in check(b, plan)] == ["error"]
 
 
 def test_flip_and_unflip_move_the_steps_with_their_setup():
     b = beam(proc("Lap", 0))
-    plan = default_plan(b, up_side=0)
+    plan = default_plan(b, machine_ref_side_index=0)
     flipped = flip(plan)
-    assert [s.up_side for s in flipped.setups] == [2, 0] and flipped.steps[0].setup == 1
+    assert [s.machine_ref_side_index for s in flipped.setups] == [2, 0] and flipped.steps[0].setup == 1
     assert plan.steps[0].setup == 0  # the original is untouched
     with pytest.raises(PlanError):
         flip(flipped)
-    assert unflip(flipped).setups[0].up_side == 0
+    assert unflip(flipped).setups[0].machine_ref_side_index == 0
 
 
 def test_move_step_into_the_other_setup():
     b = beam(proc("Lap", 2), proc("Lap", 0), proc("Lap", 0))
-    plan = default_plan(b, up_side=0)  # steps: (0, setup 0), (1, setup 1), (2, setup 1)
+    plan = move_step(flip(default_plan(b, machine_ref_side_index=0)), step=0, to=0, setup=0)
+    assert [(s.processing, s.setup) for s in plan.steps] == [(0, 0), (1, 1), (2, 1)]
     moved = move_step(plan, step=2, to=0, setup=0)
     assert [(s.processing, s.setup) for s in moved.steps] == [(2, 0), (0, 0), (1, 1)]
 
 
 def test_set_strategy_refuses_one_the_processing_does_not_have():
     b = beam(proc("JackRafterCut", 0))
-    plan = default_plan(b, up_side=0)
+    plan = default_plan(b, machine_ref_side_index=0)
     assert set_strategy(plan, 0, "milling", beam=b).steps[0].strategy == "milling"
     with pytest.raises(PlanError):
         set_strategy(plan, 0, "drilling", beam=b)
 
 
 def test_plan_round_trips_through_data():
-    plan = flip(default_plan(beam(proc("Lap", 0)), up_side=1))
+    plan = flip(default_plan(beam(proc("Lap", 0)), machine_ref_side_index=1))
     assert BeamPlan.from_data(plan.to_data()) == plan
 
 
@@ -103,3 +129,42 @@ def test_flip_copies_supports_and_move_console_edits_one_setup():
     moved = move_console(flipped, 0, 2, 700)
     assert moved.setups[0].consoles[2] == 700 and moved.setups[1].consoles[2] == 100
     assert BeamPlan.from_data(moved.to_data()).setups[0].consoles[2] == 700
+
+
+# ---- tools --------------------------------------------------------------------------------
+
+from easyhops.plan import set_tool  # noqa: E402
+from easyhops.tool_library import ToolCallType  # noqa: E402
+
+
+def toy_library():
+    """Only what set_tool reads of a ToolLibrary: each tool's kind and its edges' HOPS numbers."""
+
+    def tool(name, kind, number):
+        return SimpleNamespace(name=name, tool_type=kind, cutting_edges=[SimpleNamespace(id=number)])
+
+    return SimpleNamespace(tool_data=[tool("Saw blade", ToolCallType.SAW, 201), tool("Castor", ToolCallType.ROUTER, 503)])
+
+
+def test_set_tool_keeps_the_tool_as_plain_data():
+    b = beam(proc("JackRafterCut", 0))
+    plan = set_tool(default_plan(b, machine_ref_side_index=0), 0, 201, beam=b, library=toy_library())
+    assert plan.steps[0].tool == 201
+    assert BeamPlan.from_data(plan.to_data()).steps[0].tool == 201
+    assert set_tool(plan, 0, None).steps[0].tool is None  # back to the strategy's default
+
+
+def test_set_tool_refuses_a_tool_of_another_kind():
+    b = beam(proc("JackRafterCut", 0))
+    with pytest.raises(PlanError, match="Castor .503. is not a saw tool"):
+        set_tool(default_plan(b, machine_ref_side_index=0), 0, 503, beam=b, library=toy_library())
+    with pytest.raises(PlanError, match="no tool 999"):
+        set_tool(default_plan(b, machine_ref_side_index=0), 0, 999, beam=b, library=toy_library())
+
+
+def test_a_strategy_of_another_tool_kind_drops_the_tool():
+    b = beam(proc("JackRafterCut", 0))
+    sawn = set_tool(default_plan(b, machine_ref_side_index=0), 0, 201, beam=b, library=toy_library())
+    assert set_strategy(sawn, 0, "milling", beam=b).steps[0].tool is None
+    milled = set_tool(set_strategy(sawn, 0, "milling", beam=b), 0, 503, beam=b, library=toy_library())
+    assert set_strategy(milled, 0, "open_pocket", beam=b).steps[0].tool == 503  # both routers

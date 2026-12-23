@@ -75,11 +75,9 @@ def _stl_vertices(path):
     return {struct.unpack_from("<3f", data, 84 + 50 * i + 12 + 12 * corner) for i in range(count) for corner in range(3)}
 
 
-# the saw reaches 110 mm (EZ:=-110) and the strategy caps the cut there without a word
-_TOO_DEEP = pytest.mark.xfail(strict=True, reason="the beam is 200 mm deep with this side up; the saw stops at 110 mm")
-
-
-@pytest.mark.parametrize("up", [pytest.param(0, marks=_TOO_DEEP), 1, pytest.param(2, marks=_TOO_DEEP), 3])
+# With RS1 or RS3 up the beam is 200 mm deep and the saw stops at 110 mm: sawing warns ("partial_cut"),
+# and those cuts are made split across the flip, checked in test_golden_jack_rafter_cut_split.
+@pytest.mark.parametrize("up", [1, 3])
 def test_golden_bettersim_cuts_the_beam_at_the_cut_planes(up):
     """BetterSim's part has each cut's corners where the cut plane meets the beam's long edges.
 

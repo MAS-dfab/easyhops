@@ -1,9 +1,12 @@
 import configparser
 import re
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Dict
+from typing import List
 from typing import Optional
+from typing import Tuple
 from typing import Union
 
 from . import DATA
@@ -626,6 +629,128 @@ class SRSLD12(MachiningTool):
         self.diameter = 11.8
 
 
+#: The .too file's ToolType: 0 shank tool (router), 1 drill head spindle, 2 saw blade. 3 (laser,
+#: simulation, ghost) is not a cutting tool and has no HOPS tool call.
+_TOOL_TYPES = {0: ToolCallType.ROUTER, 1: ToolCallType.DRILLER, 2: ToolCallType.SAW}
+
+
+@dataclass(frozen=True)
+class CuttingEdge:
+    """One cutting edge of a tool: a ``[ToolData<n>CuttingEdge<m>]`` section of the machine's .too file.
+
+    Lengths in mm, speeds in rpm, feedrates in mm/min, as the tool manager stores them.
+    """
+
+    id: int  #: the tool number HOPS calls, e.g. ``WZF(503,...)``; -1 for a drill head spindle
+    description: str
+    length: float
+    usable_length: float
+    radius: float
+    saw_thickness: float
+    rot_speed: float
+    min_rot_speed: float
+    max_rot_speed: float
+    feedrate: float
+    min_feedrate: float
+    max_feedrate: float
+    max_depth: float
+
+    @property
+    def diameter(self) -> float:
+        return 2 * self.radius
+
+    def to_data(self) -> dict:
+        return {
+            "id": self.id,
+            "description": self.description,
+            "diameter": self.diameter,
+            "length": self.length,
+            "usable_length": self.usable_length,
+            "saw_thickness": self.saw_thickness,
+            "rot_speed": [self.min_rot_speed, self.rot_speed, self.max_rot_speed],
+            "feedrate": [self.min_feedrate, self.feedrate, self.max_feedrate],
+            "max_depth": self.max_depth,
+        }
+
+
+@dataclass(frozen=True)
+class ToolData:
+    """One tool of the machine: a ``[ToolData<n>]`` section of its .too file, with its cutting edges.
+
+    ``drawing`` and ``holder_drawing`` are the side-view drawings as the file names them, relative to
+    Campus's ``MTManager/DXF`` folder (``Tools\\_RFL\\Tool\\...dxf``); empty when there is none. A
+    `~easyhops.machine.Machine` resolves them to its copied files.
+    """
+
+    index: int  #: n in ``[ToolData<n>]``
+    name: str
+    comment: str
+    group: str
+    tool_no: int  #: the tool's place in the changer; -1 when it has none
+    tool_type: Optional[ToolCallType]  #: None for what is not a cutting tool (laser, simulation)
+    drawing: str
+    holder_drawing: str
+    cutting_edges: Tuple[CuttingEdge, ...]
+
+    def to_data(self) -> dict:
+        return {
+            "index": self.index,
+            "name": self.name,
+            "comment": self.comment,
+            "group": self.group,
+            "tool_no": self.tool_no,
+            "tool_type": self.tool_type.name if self.tool_type else None,
+            "drawing": self.drawing,
+            "holder_drawing": self.holder_drawing,
+            "cutting_edges": [e.to_data() for e in self.cutting_edges],
+        }
+
+
+def _tool_data(config: configparser.ConfigParser, index: int) -> ToolData:
+    section = f"ToolData{index}"
+
+    def text(sec: str, key: str) -> str:
+        return config.get(sec, key, raw=True, fallback="").strip()
+
+    def number(sec: str, key: str) -> float:
+        value = text(sec, key)
+        return float(value) if value else 0.0
+
+    edges = []
+    for m in range(int(number(section, "CuttingEdgesCount"))):
+        sec = f"{section}CuttingEdge{m}"
+        if sec not in config:
+            continue
+        edges.append(
+            CuttingEdge(
+                id=int(number(sec, "ID")) if text(sec, "ID") else -1,
+                description=text(sec, "Description"),
+                length=number(sec, "Length"),
+                usable_length=number(sec, "UseableLength"),
+                radius=number(sec, "Radius"),
+                saw_thickness=number(sec, "SawThickness"),
+                rot_speed=number(sec, "RotSpeed"),
+                min_rot_speed=number(sec, "MinRotSpeed"),
+                max_rot_speed=number(sec, "MaxRotSpeed"),
+                feedrate=number(sec, "Feedrate"),
+                min_feedrate=number(sec, "MinFeedrate"),
+                max_feedrate=number(sec, "MaxFeedrate"),
+                max_depth=number(sec, "MaxDepth"),
+            )
+        )
+    return ToolData(
+        index=index,
+        name=text(section, "Name"),
+        comment=text(section, "Comment"),
+        group=text(section, "GroupName"),
+        tool_no=int(number(section, "ToolNo")) if text(section, "ToolNo") else -1,
+        tool_type=_TOOL_TYPES.get(int(number(section, "ToolType"))),
+        drawing=text(section, "DrawingSide"),
+        holder_drawing=text(section, "ToolHolderDrawingSide"),
+        cutting_edges=tuple(edges),
+    )
+
+
 class ToolLibrary:
     """Dynamic tool library parsed from CNC .too files.
 
@@ -662,6 +787,7 @@ class ToolLibrary:
         self._tools_by_name: Dict[str, MachiningTool] = {}
         self._tools_by_number: Dict[int, MachiningTool] = {}
         self._tool_count: int = 0
+        self._tool_data: List[ToolData] = []
 
         if too_path is None:
             # Use default tool library from package DATA directory
@@ -806,6 +932,12 @@ class ToolLibrary:
         """
         return sorted(self._tools_by_name.keys())
 
+    @property
+    def tool_data(self) -> List[ToolData]:
+        """Every tool in the file, in its order, with all its data: also those HOPS cannot call by
+        number (drill head spindles, the laser), which :meth:`get_tool` leaves out."""
+        return list(self._tool_data)
+
     def _parse_too_file(self, too_path: Path):
         # Parse .too file and populate tool library.
 
@@ -824,6 +956,12 @@ class ToolLibrary:
         # Get tool count
         if "ToolsCount" in config:
             self._tool_count = config.getint("ToolsCount", "Tools", fallback=0)
+
+        self._tool_data = [
+            _tool_data(config, int(match.group(1)))
+            for section in config.sections()
+            if (match := re.match(r"^ToolData(\d+)$", section))
+        ]
 
         for section in config.sections():
             # Match ToolDataN sections (not CuttingEdge sections)

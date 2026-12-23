@@ -85,7 +85,8 @@ def layout_xml(
     consoles : list
         The six K values (workpiece X, mm), as the job's VARS hold them.
     clamps : list
-        ``{"console", "y", "type"}`` per clamp, y in workpiece coordinates.
+        ``{"console", "y", "type", "rotation"}`` per clamp, y in workpiece coordinates; ``rotation``
+        (degrees, 0 when missing) is the cup's ``Rot``.
     """
     dx, dy, dz = dimensions
     x0, y0 = placement.workpiece_origin(machine)
@@ -154,8 +155,9 @@ def layout_xml(
             _text(cup, "ID", 0)
             _xyz(cup, "Position", 0, 0, 0)
             _text(cup, "ClampType", kind.name)
-            _text(cup, "Rot", 0)
-            left, right, bottom, top = placement.cup_box(machine, kind.name)
+            rotation = clamp.get("rotation", 0)
+            _text(cup, "Rot", rotation)
+            left, right, bottom, top = placement.cup_box(machine, kind.name, rotation)
             _bounds(cup, y + top, y + bottom, x + left, x + right)
             _text(cup, "Height", 0)
         if used:

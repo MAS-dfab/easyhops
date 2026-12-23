@@ -8,9 +8,11 @@ from .longitudinal_cut import LongitudinalCutStrategies
 from .drilling import DrillingStrategies
 from .step_joint import StepJointStrategies
 from .pocket import PocketStrategies
+from ._warnings import MachiningWarning
 from ._work_planes import WorkPlaneError
 
 __all__ = [
+    "MachiningWarning",
     "BirdsMouthStrategies",
     "DoubleCutStrategies",
     "JackRafterCutStrategies",

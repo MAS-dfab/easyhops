@@ -8,6 +8,7 @@ import re
 import shutil
 import sys
 from pathlib import Path
+from pathlib import PureWindowsPath
 
 MACHINE = "7235C_219"
 
@@ -48,9 +49,21 @@ for name in names:
     if not found:
         missing.append(name)
 
-# tool and tool holder drawings
-for path in (mtm / "DXF" / "Tools" / "_RFL").rglob("*.dxf"):
-    copy(path, "tools/" + path.relative_to(mtm / "DXF" / "Tools" / "_RFL").as_posix())
+# the tool and tool holder drawings the machine's tool file names, at their place below DXF/Tools
+# (Machine.tool_drawing finds them there); one the file names at a place it is not is looked up by name
+tools = mtm / "DXF" / "Tools"
+too = (mtm / "MDATA" / MACHINE / f"{MACHINE}.too").read_text(encoding="utf-16")
+for reference in sorted({r.strip() for r in re.findall(r"^(?:DrawingSide|ToolHolderDrawingSide)=(.*)$", too, re.M)} - {""}):
+    parts = PureWindowsPath(reference).parts
+    parts = parts[1:] if parts[0].lower() == "tools" else parts
+    source = tools.joinpath(*parts)
+    if not source.is_file():
+        hits = sorted(tools.rglob(parts[-1]))
+        if not hits:
+            missing.append(reference)
+            continue
+        source = hits[0]
+    copy(source, "tools/" + "/".join(parts))
 
 # the simulation model: kinematic tree (head, housing, consoles) and its meshes
 sim = system / "Moduls" / "BetterSIM" / "mwsimfiles" / "xml" / MACHINE / "WoC"

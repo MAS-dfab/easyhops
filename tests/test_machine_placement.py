@@ -81,3 +81,73 @@ def test_layout_links_fields_for_a_long_beam():
     root = ET.fromstring(layout_xml(machine, "b.hop", "", (4000, 100, 120), consoles, clamps))
     assert root.findtext("HeadInfo/FieldLink") == "3"
     assert [f.find("Workpiece") is not None for f in root.findall("Fields")] == [True, True]
+
+
+# ---- which clamp fits the face --------------------------------------------------------------
+
+import pytest  # noqa: E402
+
+from easyhops.machine import placement  # noqa: E402
+
+#: The two stock cups' face footprints around their clamp (x along, y across, mm), as the drawings give them.
+CUPS = {"cup_wide": (-57.0, 57.0, -83.0, 57.0), "cup_rot": (-62.5, 62.5, -60.0, 15.0)}
+
+
+@pytest.fixture
+def stock_machine(monkeypatch):
+    machine = toy_machine()
+    machine.clamp_types = {
+        "114x140x125": ClampType("114x140x125", "", "cup_wide", 125, 180),
+        "125x75x125_rot": ClampType("125x75x125_rot", "", "cup_rot", 125, 180),
+    }
+    monkeypatch.setattr(placement, "_footprint", lambda m, component, face_only: CUPS.get(component, (0, 0, 0, 0)))
+    return machine
+
+
+def test_turned_box_quarter_turn():
+    assert placement.turned_box((-57, 57, -83, 57), 90) == (-57, 83, -57, 57)
+    assert placement.turned_box((-57, 57, -83, 57), 0) == (-57, 57, -83, 57)
+
+
+@pytest.mark.parametrize(
+    "width, expected",
+    [(160, ("114x140x125", 0)), (130, ("125x75x125_rot", 90)), (100, ("125x75x125_rot", 0)), (75, ("125x75x125_rot", 0))],
+)
+def test_the_widest_cup_that_fits_the_face_turned_if_need_be(stock_machine, width, expected):
+    assert placement.fitting_clamp(stock_machine, width) == expected
+
+
+def test_no_cup_fits_a_narrow_face(stock_machine):
+    with pytest.raises(placement.ClampError, match="No clamp fits the 60 mm wide face.*125x75x125_rot, is 75 mm across"):
+        placement.fitting_clamp(stock_machine, 60)
+    consoles, clamps = default_supports(stock_machine, 1200, 60)
+    assert clamps == []
+    assert any("No clamp fits the 60 mm" in p for p in check_supports(stock_machine, consoles, clamps, 1200, 60))
+
+
+def test_a_chosen_clamp_must_fit_and_turn_as_it_can(stock_machine):
+    with pytest.raises(placement.ClampError, match="140 mm across, wider than the 100 mm face"):
+        placement.placed_clamp(stock_machine, 0, 100, "114x140x125")
+    with pytest.raises(placement.ClampError, match="does not turn 45"):
+        placement.placed_clamp(stock_machine, 0, 100, "125x75x125_rot", 45)
+    turned = placement.placed_clamp(stock_machine, 0, 130, "125x75x125_rot")  # its widest turn that fits
+    assert turned["rotation"] == 90 and turned["y"] == pytest.approx(130 / 2 - (-62.5 + 62.5) / 2)
+
+
+def test_layout_writes_the_cups_turn(stock_machine):
+    import xml.etree.ElementTree as ET
+
+    from easyhops.machine.jlx import layout_xml
+
+    consoles, clamps = default_supports(stock_machine, 1200, 130)
+    assert {c["rotation"] for c in clamps} == {90}
+    root = ET.fromstring(layout_xml(stock_machine, "b.hop", "", (1200, 130, 120), consoles, clamps))
+    assert {e.text for e in root.iter("Rot")} == {"90"}
+
+
+def test_a_console_moved_under_the_beam_gets_the_fitting_clamp_and_off_it_none(stock_machine):
+    clamps = [{"console": 0, "y": 50, "type": "114x140x125", "rotation": 0}]
+    under = placement.clamps_after_move(stock_machine, clamps, 3, 900, 1200, 100)
+    assert [(c["console"], c["type"]) for c in under] == [(0, "114x140x125"), (3, "125x75x125_rot")]
+    assert placement.clamps_after_move(stock_machine, under, 0, 150, 1200, 100)[0]["type"] == "114x140x125"  # kept
+    assert [c["console"] for c in placement.clamps_after_move(stock_machine, under, 3, 1500, 1200, 100)] == [0]
