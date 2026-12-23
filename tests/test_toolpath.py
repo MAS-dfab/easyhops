@@ -85,6 +85,13 @@ def test_an_upright_saw_cuts_along_its_line_with_its_spindle_across():
     assert close(tuple(abs(c) for c in poses[1].axis), (1, 0, 0))
 
 
+@pytest.mark.parametrize("side, x", [(CompensationMode.RIGHT, 501.6), (CompensationMode.LEFT, 498.4)])
+def test_a_saw_cuts_beside_its_line_on_the_side_bl_names(side, x):
+    op = SawingFreeOperation(sx=500, sy=0, sz=0, ex=500, ey=100, ez=-110, radius_compensation=side, easy_snap_z=EasySnapZ.TOP_SIDE)
+    poses = toolpath([machining(WorkPlane.TOP, op, tool=201)], PART, lambda n: 175, lambda n: 3.2).passes[0].poses
+    assert close(poses[1].point, (x, 0, 185))  # cutting along +y: right is +x, as BetterSim cut it
+
+
 def test_a_pocket_macro_is_named_as_computed_by_hops():
     op = OpenPocketOperation(sx=0, rotation_angle=0, z_expr="_RZ")
     result = toolpath([machining(WorkPlane.TOP, op)], PART)

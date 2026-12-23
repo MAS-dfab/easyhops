@@ -33,6 +33,8 @@ readings in particular need checking:
 4. A ``HorzB``'s Z goes down into the part from its reference edge. Its direction is
    ``(cos b1 cos b2, sin b1 cos b2, sin b2)``.
 5. A saw's tilt leans the blade's top to the left of the cut direction for negative values.
+   Its ``BL`` puts the blade beside the line, right of the cut direction for 2 and left for 1
+   (BetterSim agrees for an upright cut).
 6. Depth steps (``milling_steps``, ``depth_per_level``), lead-ins and lead-outs are not drawn:
    one pass at the final depth.
 7. ``VSP`` and ``VG01`` hold the tool's tip in the part's frame whatever the work plane, and its
@@ -362,7 +364,7 @@ def _drilling(operation, frame: PlaneFrame, variables) -> List[ToolPose]:
     return [ToolPose(clear, axis, False), ToolPose(entry, axis, True), ToolPose(bottom, axis, True), ToolPose(clear, axis, False)]
 
 
-def _sawing(operation, frame: PlaneFrame, variables, radius: float) -> List[ToolPose]:
+def _sawing(operation, frame: PlaneFrame, variables, radius: float, width: float) -> List[ToolPose]:
     sx, sy = snap_xy(frame, value(operation.sx, variables), value(operation.sy, variables), operation.easy_snap_xy_start)
     ex, ey = snap_xy(frame, value(operation.ex, variables), value(operation.ey, variables), operation.easy_snap_xy_end)
     reference = _macro_z(frame, value(operation.sz, variables), operation.easy_snap_z, down=False)
@@ -375,7 +377,10 @@ def _sawing(operation, frame: PlaneFrame, variables, radius: float) -> List[Tool
     # the spindle stands across the blade: the blade's plane holds the cut's direction and its up
     axis = _unit(_cross(along, blade_up))
     lift = _scale(blade_up, CLEARANCE + reference - z)
-    start, end = _add(start, _scale(blade_up, radius)), _add(end, _scale(blade_up, radius))
+    # BL puts the blade beside the line, its face on it: its middle half its width to that side
+    side = {1: -width / 2, 2: width / 2}.get(int(operation.radius_compensation or 0), 0.0)
+    centre = _add(_scale(blade_up, radius), _scale(axis, side))
+    start, end = _add(start, centre), _add(end, centre)
     return [
         ToolPose(_add(start, lift), axis, False),
         ToolPose(start, axis, True),
@@ -458,11 +463,17 @@ def _lines(operation, frame: PlaneFrame, dimensions, variables) -> List[Tuple[st
 COMPUTED_BY_HOPS = {"OpenPocketOperation": "the open pocket macro", "ContourPocketOperation": "the contour pocket macro"}
 
 
-def toolpath(machinings, dimensions, tool_radius: Callable[[int], float] = lambda number: 0.0) -> Toolpath:
+def toolpath(
+    machinings,
+    dimensions,
+    tool_radius: Callable[[int], float] = lambda number: 0.0,
+    tool_width: Callable[[int], float] = lambda number: 0.0,
+) -> Toolpath:
     """The tool's path through ``machinings`` (`HOPSMachining` s) on a part of ``dimensions``
     (length, width, depth), as far as this reading goes (see the module's list).
 
-    ``tool_radius(number)`` gives a tool's radius (mm), for the radius compensation and ``_WZR``.
+    ``tool_radius(number)`` gives a tool's radius (mm), for the radius compensation and ``_WZR``;
+    ``tool_width(number)`` a saw blade's width (mm), for the side of the line it cuts on.
     """
     from .base_commands import OperationCommand
     from .machining_commands import DrillingOperation
@@ -475,6 +486,7 @@ def toolpath(machinings, dimensions, tool_radius: Callable[[int], float] = lambd
     for index, machining in enumerate(machinings):
         tool = getattr(getattr(machining, "tool", None), "position", None)
         radius = tool_radius(tool) if tool is not None else 0.0
+        width = tool_width(tool) if tool is not None else 0.0
         variables = {"_RX": length, "_RY": width, "_RZ": depth, "_WZR": radius, "_WZD": 2 * radius}
         try:
             frame = plane_frame(getattr(machining, "work_plane", None), dimensions, variables)
@@ -490,7 +502,7 @@ def toolpath(machinings, dimensions, tool_radius: Callable[[int], float] = lambd
                 elif isinstance(operation, DrillingOperation):
                     passes = [("drill", _drilling(operation, frame, variables))]
                 elif isinstance(operation, SawingFreeOperation):
-                    passes = [("saw", _sawing(operation, frame, variables, radius))]
+                    passes = [("saw", _sawing(operation, frame, variables, radius, width))]
                 elif isinstance(operation, DrillingPocketOperation):
                     passes = [("mill", _circle_pocket(operation, frame, variables, radius))]
                 elif name in COMPUTED_BY_HOPS:
