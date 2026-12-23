@@ -1,0 +1,34 @@
+VARS
+   DX := 1000.0;*VAR* Piece Length
+   DY := 200.0;*VAR* Piece Height
+   DZ := 100.0;*VAR* Piece Thickness
+   RSI := 3;*VAR* ReferenceSideIndex (0-5)
+START
+
+FERTIGTEIL(DX,DY,DZ,0,0,0.000,0.000,0.000,'',0,0,0)
+
+CALL Park_V7 ( VAL MODE:=5,POSX:=0,POSY:=0)
+
+; ---------------------------------
+;JackRafterCut_ContourPocket
+; ---------------------------------
+WZF(503,_VE,_V,_VA,_SD,_ANF,'1')
+EBENEF (165.343,0,0,73.282,113.607,7,2,0)
+KB ('K0','',-_WZR,-_WZR,0,'',7,0)
+KG01 ('',-_WZR,-_WZR,0,'',1,2)
+KG01 ('',-_WZR,-_WZR,0,'',3,2)
+KG01 ('',-_WZR,-_WZR,0,'',5,2)
+KG01ZuKB()
+CALL _ExecutePocket_V5 ( VAL NAMEN:='K0',AA:=-_WZR,UEBERLAPPUNG:=15,MODE:=2,ANGLE:=0,TIEFE:=0,ESMD:=0,ANZAHL:=0,MAXZ:=_AT_MAXDEPTH,RD:=0,FLIEGENDEINTAUCHEN:=0,MAXEINTAUCHLAENGE:=20)
+
+; ---------------------------------
+;JackRafterCut_ContourPocket
+; ---------------------------------
+WZF(503,_VE,_V,_VA,_SD,_ANF,'1')
+EBENEF (951.300,0,0,67.082,107.189,7,2,0)
+KB ('K0','',-_WZR,-_WZR,0,'',7,0)
+KG01 ('',-_WZR,-_WZR,0,'',1,2)
+KG01 ('',-_WZR,-_WZR,0,'',3,2)
+KG01 ('',-_WZR,-_WZR,0,'',5,2)
+KG01ZuKB()
+CALL _ExecutePocket_V5 ( VAL NAMEN:='K0',AA:=-_WZR,UEBERLAPPUNG:=15,MODE:=2,ANGLE:=0,TIEFE:=0,ESMD:=0,ANZAHL:=0,MAXZ:=_AT_MAXDEPTH,RD:=0,FLIEGENDEINTAUCHEN:=0,MAXEINTAUCHLAENGE:=20)

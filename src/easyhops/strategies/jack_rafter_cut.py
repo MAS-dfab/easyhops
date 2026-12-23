@@ -63,21 +63,18 @@ def _referenced_on(jack_rafter_cut: "JackRafterCut", ref_side_index: int, face_w
 
 class JackRafterCutStrategies:
     @staticmethod
-    def _rotation_angle(jack_rafter_cut: "JackRafterCut", machine_ref_side_index: int) -> float:
-        """Compute the EbeneF rotation angle for a JackRafterCut given the machine orientation plane.
+    def _rotation_angle(jack_rafter_cut: "JackRafterCut") -> float:
+        """The cut's angle on the top side, measured from the beam's start: ``angle`` at the start, ``180 - angle`` at the end."""
+        return jack_rafter_cut.angle if jack_rafter_cut.orientation == "start" else 180 - jack_rafter_cut.angle
 
-        When the JRC and the machine orientation share the same reference plane,
-        the natural angle is used.  When they are on opposite long faces (ref_side
-        indices 1 and 3), the angle is negated to account for the mirror transform.
-        """
-        base_angle = jack_rafter_cut.angle if jack_rafter_cut.orientation == "start" else 180 - jack_rafter_cut.angle
-        jrc_rsi = jack_rafter_cut.ref_side_index
-        if jrc_rsi == machine_ref_side_index:
-            return base_angle
-        elif {jrc_rsi, machine_ref_side_index} == {1, 3}:
-            return -base_angle
-        else:
-            raise NotImplementedError(f"JRC ref_side_index={jrc_rsi} with machine_ref_side_index={machine_ref_side_index} is not yet supported.")
+    @staticmethod
+    def _vertical_face_only(jack_rafter_cut: "JackRafterCut", strategy: str) -> None:
+        """Refuse a cut whose face is not vertical on the top side: ``strategy`` mills a vertical face only."""
+        if not TOL.is_close(jack_rafter_cut.inclination, 90.0):
+            raise ValueError(
+                f"JackRafterCut {strategy} mills a vertical face only; this cut is inclined {jack_rafter_cut.inclination:.3f} degrees on ref side "
+                f"{jack_rafter_cut.ref_side_index}, the side facing up."
+            )
 
     @staticmethod
     @work_planes(WorkPlane.TOP, reference_on_top=_referenced_on)
@@ -155,9 +152,10 @@ class JackRafterCutStrategies:
         ]
 
     @staticmethod
+    @work_planes(WorkPlane.TOP, reference_on_top=_referenced_on)
     def milling(
         jack_rafter_cut: "JackRafterCut",
-        machine_ref_side_index: int = None,
+        work_plane: WorkPlane,
         tool: Optional[MachiningTool] = None,
     ) -> "List[HOPSMachining]":
         """Create a HOPSMachining instance for a contour milling operation derived from a JackRafterCut.
@@ -165,10 +163,16 @@ class JackRafterCutStrategies:
         Uses the same sx/angle derivation as sawing(), but produces a FreePlane +
         MillingOperation (SP/G01/EP) instead of a SAEGEN command.
 
+        The tool mills down from the top side along a vertical face, so a cut referenced on another long side
+        is first referenced on it, and a cut whose face is not vertical there (inclination other than 90) is
+        refused.
+
         Parameters:
         -----------
         jack_rafter_cut : JackRafterCut
             The JackRafterCut processing containing the geometric information
+        machine_ref_side_index : int
+            The long side facing up on the machine (0-3).
         tool : Optional[MachiningTool]
             The tool to use. Defaults to BirdsmouthW41 (WZF504).
 
@@ -179,20 +183,18 @@ class JackRafterCutStrategies:
         """
         from ..hop_job import HOPSMachining
 
-        if jack_rafter_cut.ref_side_index != 3:
-            raise NotImplementedError(f"Unsupported ref_side_index {jack_rafter_cut.ref_side_index} for JackRafterCut milling. Expected 3.")
-
+        JackRafterCutStrategies._vertical_face_only(jack_rafter_cut, "milling")
         tool = tool or BirdsmouthW41()
 
         sx = jack_rafter_cut.start_x
         sy = jack_rafter_cut.start_y
         sz = jack_rafter_cut.start_depth
-        angle = jack_rafter_cut.angle if jack_rafter_cut.orientation == "start" else 180 - jack_rafter_cut.angle
+        angle = JackRafterCutStrategies._rotation_angle(jack_rafter_cut)
 
         easy_snap_xy_sp = EasySnapXY.REAR_RIGHT if angle >= 90 else EasySnapXY.REAR_LEFT
         easy_snap_xy_g01 = EasySnapXY.FRONT_RIGHT if angle >= 90 else EasySnapXY.FRONT_LEFT
 
-        work_plane = FreePlane(
+        free_plane = FreePlane(
             x=sx,
             y=sy,
             z=sz,
@@ -219,16 +221,17 @@ class JackRafterCutStrategies:
         return [
             HOPSMachining(
                 tool=tool,
-                work_plane=work_plane,
+                work_plane=free_plane,
                 operations=[milling_operation],
                 comments=["; ---------------------------------", ";JackRafterCut_Milling", "; ---------------------------------"],
             )
         ]
 
     @staticmethod
+    @work_planes(WorkPlane.TOP, reference_on_top=_referenced_on)
     def open_pocket(
         jack_rafter_cut: "JackRafterCut",
-        machine_ref_side_index: int = None,
+        work_plane: WorkPlane,
         tool: Optional[MachiningTool] = None,
     ) -> "List[HOPSMachining]":
         """Create a HOPSMachining instance for an open pocket roughing operation.
@@ -236,10 +239,15 @@ class JackRafterCutStrategies:
         Produces three passes (WZF + 3× EbeneF/CALL OpenPocket) that rough out the
         angled cut face.
 
+        The pocket goes straight down from the top side, so a cut referenced on another long side is first
+        referenced on it, and a cut whose face is not vertical there (inclination other than 90) is refused.
+
         Parameters:
         -----------
         jack_rafter_cut : JackRafterCut
             The JackRafterCut processing containing the geometric information
+        machine_ref_side_index : int
+            The long side facing up on the machine (0-3).
         tool : Optional[MachiningTool]
             The tool to use. Defaults to BirdsmouthW41 (WZF504).
 
@@ -250,13 +258,11 @@ class JackRafterCutStrategies:
         """
         from ..hop_job import HOPSMachining
 
-        if jack_rafter_cut.ref_side_index != 3:
-            raise NotImplementedError(f"Unsupported ref_side_index {jack_rafter_cut.ref_side_index} for JackRafterCut open pocket. Expected 3.")
-
+        JackRafterCutStrategies._vertical_face_only(jack_rafter_cut, "open pocket")
         tool = tool or BirdsmouthW41()
 
         sx = jack_rafter_cut.start_x
-        angle = jack_rafter_cut.angle if jack_rafter_cut.orientation == "start" else 180 - jack_rafter_cut.angle
+        angle = JackRafterCutStrategies._rotation_angle(jack_rafter_cut)
 
         corner = 2 if angle < 90 else 0
         length = f"_RY/SIN({angle})"
@@ -284,21 +290,25 @@ class JackRafterCutStrategies:
         ]
 
     @staticmethod
+    @work_planes(WorkPlane.TOP, reference_on_top=_referenced_on)
     def contour_pocket(
         jack_rafter_cut: "JackRafterCut",
-        machine_ref_side_index: int,
+        work_plane: WorkPlane,
         tool: Optional[MachiningTool] = None,
     ) -> "List[HOPSMachining]":
         """Create a HOPSMachining for a contour-buffer pocket roughing of a JackRafterCut.
 
         Produces a single EbeneF + KB/KG01×4/KG01ZuKB + CALL _ExecutePocket_V5 block.
 
+        The pocket is milled from the top side, so a cut referenced on another long side is first referenced
+        on it.
+
         Parameters:
         -----------
         jack_rafter_cut : JackRafterCut
             The JackRafterCut processing.
         machine_ref_side_index : int
-            ref_side_index of the processing that defines the machine orientation.
+            The long side facing up on the machine (0-3).
         tool : Optional[MachiningTool]
             Defaults to CastorD61 (WZF503).
 
@@ -309,13 +319,8 @@ class JackRafterCutStrategies:
         """
         from ..hop_job import HOPSMachining
 
-        if jack_rafter_cut.ref_side_index != machine_ref_side_index:
-            raise NotImplementedError(
-                f"JackRafterCut contour pocketing currently only supports when the JRC ref_side_index matches the machine_ref_side_index. Got JRC ref_side_index={jack_rafter_cut.ref_side_index} and machine_ref_side_index={machine_ref_side_index}."  # noqa: E501
-            )
-
         tool = tool or CastorD61()
-        rotation_angle = JackRafterCutStrategies._rotation_angle(jack_rafter_cut, machine_ref_side_index)
+        rotation_angle = JackRafterCutStrategies._rotation_angle(jack_rafter_cut)
 
         operation = ContourPocketOperation(
             sx=jack_rafter_cut.start_x,

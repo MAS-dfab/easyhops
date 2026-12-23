@@ -17,6 +17,8 @@ from ..machining_commands import StartPoint
 from ..tool_library import CastorD61
 from ..tool_library import MachiningTool
 from ..work_planes import FreePlane
+from ..work_planes import WorkPlane
+from ._work_planes import work_planes
 
 if TYPE_CHECKING:
     from compas_timber.fabrication import LongitudinalCut
@@ -26,20 +28,24 @@ if TYPE_CHECKING:
 
 class LongitudinalCutStrategies:
     @staticmethod
+    @work_planes(WorkPlane.FRONT, WorkPlane.BACK)
     def contouring(
         longitudinal_cut: "LongitudinalCut",
-        machine_ref_side_index: int,
+        work_plane: WorkPlane,
         tool: Optional[MachiningTool] = None,
         engagement_ratio: float = 0.5,
     ) -> "List[HOPSMachining]":
         """Create HOPSMachining instances for a milling operation derived from a Longitudinal processing with a contouring strategy.
+
+        The tool's flank mills the cut from the side, its axis in the cut plane, so the cut is referenced on a
+        side face: FRONT or BACK. Both get the same free plane.
 
         Parameters:
         -----------
         longitudinal_cut : LongitudinalCut
             The LongitudinalCut processing containing the geometric information
         machine_ref_side_index : int
-            The index of the reference side on the machine (0-3), used to determine the orientation of the milling operation
+            The long side facing up on the machine (0-3).
         tool : MachiningTool, optional
             The machining tool to use; defaults to CastorD61
         engagement_ratio : float
@@ -53,15 +59,6 @@ class LongitudinalCutStrategies:
         from ..hop_job import HOPSMachining
 
         tool = tool or CastorD61()
-
-        if (longitudinal_cut.ref_side_index - machine_ref_side_index) % 4 in (1, 3):
-            x = 0
-            y = 0
-            z = HopsSystemVars.Y_DIM - longitudinal_cut.start_y
-            rotation_angle = 180
-            tilt_angle = abs(longitudinal_cut.inclination)
-            easy_snap_xy = EasySnapXY.FRONT_LEFT
-            easy_snap_z = EasySnapZ.TOP_SIDE
 
         full_depth = HopsSystemVars.Y_DIM / math.sin(math.radians(abs(longitudinal_cut.inclination)))
         n_passes = math.ceil(full_depth / (tool.max_depth * engagement_ratio))
@@ -92,13 +89,13 @@ class LongitudinalCutStrategies:
 
         comment_label = f"LongitudinalCut_Contouring ({n_passes} passes)" if n_passes > 1 else "LongitudinalCut_Contouring"
         comment = "\n".join(["; ---------------------------------", f";{comment_label}", "; ---------------------------------"])
-        work_plane = FreePlane(
-            x=x,
-            y=y,
-            z=z,
-            rotation_angle=rotation_angle,
-            tilt_angle=tilt_angle,
-            easy_snap_xy=easy_snap_xy,
-            easy_snap_z=easy_snap_z,
+        free_plane = FreePlane(
+            x=0,
+            y=0,
+            z=HopsSystemVars.Y_DIM - longitudinal_cut.start_y,
+            rotation_angle=180,
+            tilt_angle=abs(longitudinal_cut.inclination),
+            easy_snap_xy=EasySnapXY.FRONT_LEFT,
+            easy_snap_z=EasySnapZ.TOP_SIDE,
         )
-        return [HOPSMachining(tool=tool, work_plane=work_plane, operations=milling_operations, comments=[comment])]
+        return [HOPSMachining(tool=tool, work_plane=free_plane, operations=milling_operations, comments=[comment])]
