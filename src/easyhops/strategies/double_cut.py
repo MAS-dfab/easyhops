@@ -26,12 +26,62 @@ from ..machining_commands import StartPoint
 from ..tool_library import CastorD61
 from ..tool_library import MachiningTool
 from ..work_planes import FreePlane
+from ..work_planes import WorkPlane
+from ._work_planes import work_planes
 from .geometry import double_cut_face_lengths
 
 if TYPE_CHECKING:
     from compas_timber.fabrication import DoubleCut
 
     from ..hop_job import HOPSMachining
+
+
+def _referenced_on(double_cut: "DoubleCut", ref_side_index: int, face_width: float, depth: float) -> "DoubleCut":
+    """The same cut, referenced on the long side ``ref_side_index`` instead of its own.
+
+    ``face_width`` and ``depth`` are the section's dimensions seen from the cut's own side. In a side's
+    frame (x along the beam, y across the face, z out of it) face i's normal is
+    ``(±sin(angle_i) sin(inclination_i), -cos(angle_i) sin(inclination_i), cos(inclination_i))``, + for the
+    start, and both faces pass through the start point ``(start_x, start_y, 0)``. Each quarter turn takes a
+    point ``(x, y, z)`` to ``(x, z + depth, -y)`` in the next side's frame. The new start point is where
+    the ridge, the faces' intersection, meets the new side. Angles and inclinations follow as compas_timber
+    measures them, and the faces are numbered as BTLx numbers them, angle_1 below angle_2: a quarter turn
+    can swap them.
+
+    Raises:
+    -------
+    ValueError
+        If the ridge does not meet the new side within its width: the cut cannot be referenced there.
+    """
+    sign = 1.0 if double_cut.orientation == "start" else -1.0
+    normals = []
+    for angle, inclination in ((double_cut.angle_1, double_cut.inclination_1), (double_cut.angle_2, double_cut.inclination_2)):
+        a, i = math.radians(angle), math.radians(inclination)
+        normals.append((sign * math.sin(a) * math.sin(i), -math.cos(a) * math.sin(i), math.cos(i)))
+    point = (double_cut.start_x, double_cut.start_y, 0.0)
+    for _ in range((ref_side_index - double_cut.ref_side_index) % 4):
+        normals = [(n[0], n[2], -n[1]) for n in normals]
+        point = (point[0], point[2] + depth, -point[1])
+        face_width, depth = depth, face_width
+
+    (ax, ay, az), (bx, by, bz) = normals
+    ridge = (ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx)
+    t = -point[2] / ridge[2] if not TOL.is_zero(ridge[2]) else None
+    start_y = point[1] + t * ridge[1] if t is not None else None
+    if start_y is None or not -TOL.absolute <= start_y <= face_width + TOL.absolute:
+        raise ValueError(f"DoubleCut on ref side {double_cut.ref_side_index} cannot be referenced on ref side {ref_side_index}: its ridge does not meet that side.")
+    start_x = point[0] + t * ridge[0]
+
+    faces = []
+    for nx, ny, nz in normals:
+        vx, vy = -ny, nx  # the face's trace on the side, z x normal, turned to point across the face
+        if vy < 0:
+            vx, vy = -vx, -vy
+        angle = math.degrees(math.atan2(vy, vx))
+        faces.append((round(angle if sign > 0 else 180.0 - angle, 9), round(math.degrees(math.acos(max(-1.0, min(1.0, nz)))), 9)))
+    (angle_1, inclination_1), (angle_2, inclination_2) = sorted(faces, key=lambda face: face[0])
+    # rounded far below the machine's resolution, as the jack rafter cut's referencing is
+    return type(double_cut)(double_cut.orientation, round(start_x, 9), round(start_y, 9), angle_1, inclination_1, angle_2, inclination_2, ref_side_index=ref_side_index)
 
 
 class DoubleCutStrategies:
@@ -89,9 +139,10 @@ class DoubleCutStrategies:
         return ridge_angle, ridge_length
 
     @staticmethod
+    @work_planes(WorkPlane.TOP, reference_on_top=_referenced_on)
     def pocketing(
         double_cut: "DoubleCut",
-        machine_ref_side_index: int,
+        work_plane: WorkPlane,
         first_cut: Optional[bool] = None,
         tool: Optional[MachiningTool] = None,
     ) -> "List[HOPSMachining]":
@@ -100,12 +151,16 @@ class DoubleCutStrategies:
         Produces a single EbeneF + KB / KG01 / _KWGerade_V5 / KG01 / KG01ZuKB
         + CALL _ExecutePocket_ETH block — mirroring the hand-written hop files.
 
+        The pocket is milled from the top side, so a cut referenced on another long side is first referenced
+        on it; a cut whose ridge does not reach the top side is refused. Faces are numbered as on the side
+        facing up, which can swap them.
+
         Parameters:
         -----------
         double_cut : DoubleCut
             The DoubleCut processing containing the geometric information.
         machine_ref_side_index : int
-            The reference side index of the machine setup, used to determine the correct work plane orientation.
+            The long side facing up on the machine (0-3).
         first_cut : bool, optional
             True = first cut face (angle_1/inclination_1), False = second (angle_2/inclination_2).
             Defaults to None, which picks whichever face has the larger inclination
@@ -133,29 +188,20 @@ class DoubleCutStrategies:
         # get the ridge geometry (angle and length) for the specified cut
         ridge_angle, ridge_length = DoubleCutStrategies._ridge_geometry(double_cut, first_cut)
 
-        if double_cut.ref_side_index == (machine_ref_side_index + 2) % 4:  # Opposite side
-            easy_snap_xy = EasySnapXY.REAR_LEFT
-            rotation_angle = -angle if double_cut.orientation == "start" else angle
-        elif double_cut.ref_side_index == machine_ref_side_index:
-            easy_snap_xy = EasySnapXY.FRONT_LEFT
-            rotation_angle = 180 + angle if double_cut.orientation == "start" else 180 - angle
-            inclination = 180 - inclination
-        else:
-            raise NotImplementedError(
-                f"Unsupported ref_side_index {double_cut.ref_side_index} for DoubleCut. Expected {machine_ref_side_index} or {(machine_ref_side_index + 2) % 4}."
-            )  # noqa: E501
+        rotation_angle = 180 + angle if double_cut.orientation == "start" else 180 - angle
+        inclination = 180 - inclination
 
         # Auto-calculate passes: how many tool.max_depth increments are needed to reach the full depth
         depth = math.sin(math.radians(inclination)) * double_cut.start_y
         n_passes = max(1, math.ceil(depth / tool_max_depth))  # hack since the depth is calculated without considering any roughing cuts.
 
-        work_plane = FreePlane(
+        free_plane = FreePlane(
             x=double_cut.start_x,
             y=double_cut.start_y,
             z=0.0,
             rotation_angle=rotation_angle,
             tilt_angle=inclination,
-            easy_snap_xy=easy_snap_xy,
+            easy_snap_xy=EasySnapXY.FRONT_LEFT,
             easy_snap_z=EasySnapZ.TOP_SIDE,
             offset_z=0.0,
         )
@@ -199,16 +245,17 @@ class DoubleCutStrategies:
 
         machining = HOPSMachining(
             tool=tool,
-            work_plane=work_plane,
+            work_plane=free_plane,
             operations=contours + milling_contours,
             comments=["; ---------------------------------", ";DoubleCut_Pocketing", "; ---------------------------------"],
         )
         return [machining]
 
     @staticmethod
+    @work_planes(WorkPlane.TOP, reference_on_top=_referenced_on)
     def milling(
         double_cut: "DoubleCut",
-        machine_ref_side_index: int,
+        work_plane: WorkPlane,
         tool: Optional[MachiningTool] = None,
         first_cut: bool = True,
         engagement_ratio: float = 0.5,
@@ -223,10 +270,16 @@ class DoubleCutStrategies:
         An additional area-based constraint ensures the triangular step cross-section never exceeds
         engagement_ratio of the tool's rectangular chip area (diameter x max_depth) per pass.
 
+        The face is milled from the top side, so a cut referenced on another long side is first referenced
+        on it; a cut whose ridge does not reach the top side is refused. Faces are numbered as on the side
+        facing up, which can swap them.
+
         Parameters:
         -----------
         double_cut : DoubleCut
             The DoubleCut processing containing the geometric information
+        machine_ref_side_index : int
+            The long side facing up on the machine (0-3).
         tool : MachiningTool, optional
             The machining tool to use; defaults to CastorD61
         first_cut : bool
@@ -242,7 +295,7 @@ class DoubleCutStrategies:
             Depth of the step (mm) along the beam axis. It belongs to the joint, not to the DoubleCut
             parameters; the two face lengths follow from it as ``step_depth / |cos(angle_i)|``.
         face_lengths : tuple of float, optional
-            The two face lengths (mm, face 1 then face 2) on the reference side, given directly.
+            The two face lengths (mm, face 1 then face 2) on the side facing up, given directly.
             Needed when a face runs across the beam (angle 90), where no step depth determines it.
             Takes precedence over ``step_depth``.
 
@@ -289,20 +342,7 @@ class DoubleCutStrategies:
         n_x_passes = max(1, math.ceil(tread_length / tool.diameter))
         x_step = tread_length / n_x_passes
 
-        if double_cut.ref_side_index == machine_ref_side_index:
-            easy_snap_xy = EasySnapXY.FRONT_LEFT
-            rotation_angle = 180 + angle if double_cut.orientation == "start" else 180 - angle
-            # radius_compensation = CompensationMode.RIGHT if double_cut.orientation == "start" else CompensationMode.LEFT
-
-        else:
-            if double_cut.ref_side_index == (machine_ref_side_index + 2) % 4:  # Opposite side
-                easy_snap_xy = EasySnapXY.REAR_LEFT
-                rotation_angle = -angle if double_cut.orientation == "start" else angle
-                radius_compensation = CompensationMode.LEFT if double_cut.orientation == "end" else CompensationMode.RIGHT
-            else:
-                raise NotImplementedError(
-                    f"Unsupported ref_side_index {double_cut.ref_side_index} for DoubleCut processing. The ref_side_index must match either the machine_ref_side_index or its opposite."
-                )
+        rotation_angle = 180 + angle if double_cut.orientation == "start" else 180 - angle
 
         x_sign = 1 if radius_compensation == CompensationMode.LEFT else -1
         pre_pass_compensation = CompensationMode.RIGHT if radius_compensation == CompensationMode.LEFT else CompensationMode.LEFT
@@ -340,17 +380,17 @@ class DoubleCutStrategies:
         for i in range(n_passes):
             comment_label = f"DoubleCut_Milling (Pass {i + 1}/{n_passes})" if n_passes > 1 else "DoubleCut_Milling"
             comment = "\n".join(["; ---------------------------------", f";{comment_label}", "; ---------------------------------"])
-            work_plane = FreePlane(
+            free_plane = FreePlane(
                 x=double_cut.start_x,
                 y=double_cut.start_y,
                 z=0.0,
                 rotation_angle=rotation_angle,
                 tilt_angle=inclination,
-                easy_snap_xy=easy_snap_xy,
+                easy_snap_xy=EasySnapXY.FRONT_LEFT,
                 easy_snap_z=EasySnapZ.RELATIVE,
                 offset_z=depth_per_z_pass * (n_passes - 1 - i),
             )
             is_final_pass = i == n_passes - 1
             operations = [pre_pass_operation] + milling_operations if (avoid_splintering and is_final_pass) else milling_operations
-            result.append(HOPSMachining(tool=tool, work_plane=work_plane, operations=operations, comments=[comment]))
+            result.append(HOPSMachining(tool=tool, work_plane=free_plane, operations=operations, comments=[comment]))
         return result

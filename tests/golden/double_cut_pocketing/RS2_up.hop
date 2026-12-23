@@ -1,0 +1,24 @@
+VARS
+   DX := 1000.0;*VAR* Piece Length
+   DY := 200.0;*VAR* Piece Height
+   DZ := 100.0;*VAR* Piece Thickness
+   RSI := 1;*VAR* ReferenceSideIndex (0-5)
+START
+
+FERTIGTEIL(DX,DY,DZ,0,0,0.000,0.000,0.000,'',0,0,0)
+
+CALL Park_V7 ( VAL MODE:=5,POSX:=0,POSY:=0)
+
+; ---------------------------------
+;DoubleCut_Pocketing
+; ---------------------------------
+WZF(503,_VE,_V,_VA,_SD,_ANF,'1')
+EBENEF(852.000,20.000,0,84.318,264.289,1,2,0)
+KB ('k001','',-43.359,0,0,'',0,0)
+CALL _KWGerade_V5 ( VAL NAME:='ridge_line',LAENGE:=-59.073,WINKEL:=135.284,Z:=0,INFO:='',ESD:=2)
+KG01 ('bottom_corner',0,0,0,'',1,2)
+KG01 ('top_corner',0,0,0,'',7,2)
+KG01ZuKB()
+KSP ('???','???',0.0,0,1,_ANF,0.0,0.0,0.0,0,0,0,0,0.0,0.0,0,0,1,0.0,0.0,0,0.0,0.0)
+KonturFraesen ('k001','KSP','KEP',0,0,0,0,0,0,0,0)
+EP(0,_ANF,0)
