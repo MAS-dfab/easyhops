@@ -1,0 +1,24 @@
+VARS
+   DX := 1000.0;*VAR* Piece Length
+   DY := 100.0;*VAR* Piece Height
+   DZ := 200.0;*VAR* Piece Thickness
+   RSI := 0;*VAR* ReferenceSideIndex (0-5)
+START
+
+FERTIGTEIL(DX,DY,DZ,0,0,0.000,0.000,0.000,'',0,0,0)
+
+CALL Park_V7 ( VAL MODE:=5,POSX:=0,POSY:=0)
+
+; ---------------------------------
+;JackRafterCut_Sawing
+; ---------------------------------
+WZS(201,_VE,_V,_VA,_SD,_ANF,'1')
+EBENE0()
+CALL _saege_frei_V7 ( VAL SX:=165.343,SY:=0,SZ:=0,EX:=198.121,EY:=100,EZ:=-110,BL:=2,EINPASSEN:=0,EL:=_ANF,AL:=_ANF,PARALLEL:=0,K:=0,KW:=-22.553,BH:=0,RITZVERSATZ:=0,ESZ:=2,ESXY1:=7,ESXY2:=7)
+
+; ---------------------------------
+;JackRafterCut_Sawing
+; ---------------------------------
+WZS(201,_VE,_V,_VA,_SD,_ANF,'1')
+EBENE0()
+CALL _saege_frei_V7 ( VAL SX:=951.300,SY:=100,SZ:=0,EX:=907.045,EY:=0,EZ:=-110,BL:=1,EINPASSEN:=0,EL:=_ANF,AL:=_ANF,PARALLEL:=0,K:=0,KW:=-15.795,BH:=0,RITZVERSATZ:=0,ESZ:=2,ESXY1:=1,ESXY2:=1)

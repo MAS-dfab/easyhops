@@ -20,6 +20,9 @@ if TYPE_CHECKING:
     from compas_timber.fabrication import DoubleCut
 
 
+_AXIS_TOL = 1e-6  # how far from horizontal or from its side a frame's axis may be, as a unit vector component
+
+
 class WorkPlane(str, Enum):
     """Standard HOPS work plane type definitions.
 
@@ -48,6 +51,37 @@ class WorkPlane(str, Enum):
 
     def __str__(self):
         return self.value
+
+    @classmethod
+    def from_ref_sides(cls, ref_side_index: int, machine_ref_side_index: int) -> "Optional[WorkPlane]":
+        """The plane a processing on ``ref_side_index`` is machined on, with ``machine_ref_side_index`` up.
+
+        Parameters:
+        ----------
+        ref_side_index : int
+            The processing's BTLx reference side (0-3 the long sides, 4 the start, 5 the end).
+        machine_ref_side_index : int
+            The long side facing up on the machine (0-3).
+
+        Returns:
+        --------
+        :class:`WorkPlane` or None
+            None for the side facing the consoles, which no plane reaches.
+
+        Example:
+        --------
+            >>> WorkPlane.from_ref_sides(1, 0)
+            <WorkPlane.FRONT: 'EBENE1()'>
+            >>> WorkPlane.from_ref_sides(2, 0) is None
+            True
+        """
+        if machine_ref_side_index not in range(4):
+            raise ValueError(f"machine_ref_side_index must be a long side (0-3), got {machine_ref_side_index}")
+        if ref_side_index == 4:
+            return cls.START
+        if ref_side_index == 5:
+            return cls.END
+        return (cls.TOP, cls.FRONT, None, cls.BACK)[(ref_side_index - machine_ref_side_index) % 4]
 
     @classmethod
     def from_hop_line(cls, line: str) -> "WorkPlane":
@@ -304,50 +338,19 @@ class FreePlane(WorkPlaneCommand):
         """Return detailed string representation for debugging."""
         return f"FreePlane(x={self.x}, y={self.y}, z={self.z}, tilt={self.tilt_angle}°, rotation={self.rotation_angle}°, easy_snap_xy={self.easy_snap_xy}, easy_snap_z={self.easy_snap_z}, offset_z={self.offset_z})"  # noqa: E501
 
-    @staticmethod
-    def _wrap_to_pi(angle: float) -> float:
-        """Normalize angle (in radians) to [0, π] range.
-
-        This helper ensures tilt angles fall within HOPS-required [0, 180°] range.
-        Algorithm ported from btlx_processes.py wrap_to_pi() function.
-
-        Parameters
-        ----------
-        angle : float
-            Angle in radians.
-
-        Returns
-        -------
-        float
-            Normalized angle in [0, π] radians.
-        """
-        # First normalize to [-π, π]
-        angle = (angle + math.pi) % (2 * math.pi) - math.pi
-        # Then map to [0, 2π]
-        if angle < 0:
-            angle += 2 * math.pi
-        # Finally ensure [0, π]
-        if angle > math.pi:
-            angle = 2 * math.pi - angle
-        return angle
-
     @classmethod
     def from_frame(cls, frame: Frame, easy_snap_xy=EasySnapXY.DISABLED, easy_snap_z=EasySnapZ.RELATIVE, offset_z=0.0) -> "FreePlane":
         """Create FreePlane from a COMPAS Frame.
 
-        Derives EBENEF rotation and tilt angles from the frame's orientation.
-
-        The algorithm:
-        1. Selects hemisphere and `factor` to determine the `target_normal`.
-        2. Computes `tilt_angle` directly from the angle between world Z and the `target_normal`.
-        3. Adjusts `tilt_angle` based on the `factor` from hemisphere selection.
-        4. Computes `rotation_angle` from the XY projection of the `target_normal`.
-        5. Applies a -90° offset to `rotation_angle` to match machine convention.
+        EBENEF turns the part's frame about its X axis by the tilt, then about Z by the rotation, so the
+        plane's x axis is ``(cos rotation, sin rotation, 0)`` and its normal
+        ``(sin rotation sin tilt, -cos rotation sin tilt, cos tilt)``. This is the inverse: the frame's x axis
+        must be horizontal, and its normal must lean to the right of it (a tilt in HOPS's 0 to 180 degrees).
 
         Parameters:
         ----------
         frame : :class:`~compas.geometry.Frame`
-            Frame defining origin and orientation of the work plane.
+            Frame defining origin and orientation of the work plane, in the part's coordinates.
         easy_snap_xy : :class:`EasySnapXY`, optional
             XY snap mode. Defaults to ``EasySnapXY.DISABLED``.
         easy_snap_z : :class:`EasySnapZ`, optional
@@ -358,46 +361,30 @@ class FreePlane(WorkPlaneCommand):
         Returns:
         --------
         :class:`FreePlane`
-            The constructed FreePlane object with correct HOPS angles.
+            The free plane whose axes are the frame's.
+
+        Raises:
+        -------
+        ValueError
+            If no EBENEF has the frame's axes.
         """
         if not isinstance(frame, Frame):
             raise TypeError(f"Input must be a compas.geometry.Frame instance, got {type(frame).__name__}")
 
-        # Step 1: Hemisphere selection
-        # Determine the target_normal and a factor to track inversion.
-        angle_rad = angle_vectors(-frame.zaxis, Vector(0, 0, 1))
-        if TOL.is_positive(angle_rad - (math.pi / 2)):
-            target_normal = frame.zaxis
-            factor = -1
-        else:
-            target_normal = -frame.zaxis
-            factor = 1
-
-        # Step 2: Calculate tilt_angle (inclination) directly
-        tilt_angle_rad = angle_vectors(Vector(0, 0, 1), target_normal)
-        tilt_angle = math.degrees(tilt_angle_rad)
-
-        # Step 3: Adjust tilt_angle based on hemisphere selection factor
-        if factor == -1:
-            tilt_angle = 180 - tilt_angle
-
-        # Step 4: Calculate rotation_angle (azimuth) directly
-        projection_xy = Vector(target_normal.x, target_normal.y, 0)
-        if TOL.is_zero(projection_xy.length):
-            rotation_angle = 0.0
-        else:
-            rotation_angle_rad = math.atan2(projection_xy.y, projection_xy.x)
-            rotation_angle = math.degrees(rotation_angle_rad)
-
-        # Step 5: Apply machine-specific convention offset and normalize
-        rotation_angle -= 90.0
-        rotation_angle = (rotation_angle + 180) % 360 - 180
+        xaxis, zaxis = frame.xaxis, frame.zaxis
+        if not TOL.is_zero(xaxis.z, tol=_AXIS_TOL):
+            raise ValueError(f"EBENEF keeps its x axis horizontal; this frame's x axis rises {math.degrees(math.asin(xaxis.z)):.3f} degrees.")
+        rotation_angle = math.degrees(math.atan2(xaxis.y, xaxis.x))
+        # the normal leans towards (sin rotation, -cos rotation, 0), the x axis turned -90 degrees
+        if TOL.is_negative(xaxis.y * zaxis.x - xaxis.x * zaxis.y, tol=_AXIS_TOL):
+            raise ValueError("EBENEF tilts between 0 and 180 degrees only; this frame needs a negative tilt: turn its x axis around.")
+        tilt_angle = math.degrees(angle_vectors(Vector(0, 0, 1), zaxis))
 
         return cls(
             x=frame.point.x,
             y=frame.point.y,
             z=frame.point.z,
-            rotation_angle=rotation_angle,
+            rotation_angle=(rotation_angle + 180) % 360 - 180,
             tilt_angle=tilt_angle,
             easy_snap_xy=easy_snap_xy,
             easy_snap_z=easy_snap_z,

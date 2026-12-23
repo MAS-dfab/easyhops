@@ -25,11 +25,40 @@ from ..tool_library import MachiningTool
 from ..tool_library import SaegeD350
 from ..work_planes import FreePlane
 from ..work_planes import WorkPlane
+from ._work_planes import work_planes
 
 if TYPE_CHECKING:
     from compas_timber.fabrication import JackRafterCut
 
     from ..hop_job import HOPSMachining
+
+
+def _referenced_on(jack_rafter_cut: "JackRafterCut", ref_side_index: int, face_width: float, depth: float) -> "JackRafterCut":
+    """The same cut, referenced on the long side ``ref_side_index`` instead of its own.
+
+    ``face_width`` and ``depth`` are the section's dimensions seen from the cut's own side. In a side's
+    frame (x along the beam, y across the face, z out of it) the cut's normal is
+    ``(±sin(inclination) sin(angle), sin(inclination) cos(angle), -cos(inclination))``, + for the end,
+    through the start point ``(start_x, start_y, -start_depth)``. Each quarter turn takes a point
+    ``(x, y, z)`` to ``(x, z + depth, -y)`` in the next side's frame. The new cut starts on that side's
+    reference edge, as compas_timber references it: start_y and start_depth 0.
+    """
+    sign = 1.0 if jack_rafter_cut.orientation == "end" else -1.0
+    angle, inclination = math.radians(jack_rafter_cut.angle), math.radians(jack_rafter_cut.inclination)
+    normal = (sign * math.sin(inclination) * math.sin(angle), math.sin(inclination) * math.cos(angle), -math.cos(inclination))
+    point = (jack_rafter_cut.start_x, jack_rafter_cut.start_y, -jack_rafter_cut.start_depth)
+    for _ in range((ref_side_index - jack_rafter_cut.ref_side_index) % 4):
+        normal = (normal[0], normal[2], -normal[1])
+        point = (point[0], point[2] + depth, -point[1])
+        face_width, depth = depth, face_width
+
+    start_x = point[0] + (normal[1] * point[1] + normal[2] * point[2]) / normal[0]
+    angle = math.degrees(math.atan2(sign * normal[0], normal[1]))
+    inclination = math.degrees(math.acos(max(-1.0, min(1.0, -normal[2]))))
+    # rounded far below the machine's resolution, so a square cut stays exactly square
+    return type(jack_rafter_cut)(
+        jack_rafter_cut.orientation, round(start_x, 9), 0.0, 0.0, round(angle, 9), round(inclination, 9), ref_side_index=ref_side_index
+    )
 
 
 class JackRafterCutStrategies:
@@ -51,13 +80,20 @@ class JackRafterCutStrategies:
             raise NotImplementedError(f"JRC ref_side_index={jrc_rsi} with machine_ref_side_index={machine_ref_side_index} is not yet supported.")
 
     @staticmethod
-    def sawing(jack_rafter_cut: "JackRafterCut", machine_ref_side_index: int = None, tool: Optional[MachiningTool] = None) -> "List[HOPSMachining]":
+    @work_planes(WorkPlane.TOP, reference_on_top=_referenced_on)
+    def sawing(jack_rafter_cut: "JackRafterCut", work_plane: WorkPlane, tool: Optional[MachiningTool] = None) -> "List[HOPSMachining]":
         """Create HOPSMachining instances for a sawing operation derived from a JackRafterCut processing.
+
+        The saw cuts from the top side, so a cut referenced on another long side is first referenced on it.
 
         Parameters:
         -----------
         jack_rafter_cut : JackRafterCut
             The JackRafterCut processing containing the geometric information
+        machine_ref_side_index : int
+            The long side facing up on the machine (0-3).
+        tool : MachiningTool, optional
+            The saw blade; defaults to SaegeD350.
 
         Returns:
         --------
@@ -70,14 +106,7 @@ class JackRafterCutStrategies:
         tool_max_depth = tool.max_depth
 
         depth = HopsSystemVars.Z_DIM / math.sin(math.radians(jack_rafter_cut.inclination)) + tool.width
-        work_plane = WorkPlane.TOP
-        ref_side_index = jack_rafter_cut.ref_side_index
         dx = HopsSystemVars.Y_DIM / math.tan(math.radians(jack_rafter_cut.angle))
-
-        if ref_side_index != machine_ref_side_index:
-            raise NotImplementedError(
-                f"JackRafterCut sawing currently only supports when the JRC ref_side_index matches the machine_ref_side_index. Got JRC ref_side_index={ref_side_index} and machine_ref_side_index={machine_ref_side_index}."  # noqa: E501
-            )
 
         # ex/ey derived directly from dx and Y_DIM (algebraically equivalent to the
         # macro's own EX/EY:=SX/SY+COS/SIN(angle)*length formula, without the

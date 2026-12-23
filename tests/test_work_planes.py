@@ -5,14 +5,18 @@ Tests for WorkPlane and FreePlane classes.
 """
 
 import math
+from types import SimpleNamespace
 
 import pytest
 
 from compas.geometry import Frame
 from compas.geometry import Point
+from compas.geometry import Rotation
 
 from easyhops.hop_core import EasySnapXY
 from easyhops.hop_core import EasySnapZ
+from easyhops.strategies import WorkPlaneError
+from easyhops.strategies._work_planes import work_planes
 from easyhops.work_planes import FreePlane
 from easyhops.work_planes import WorkPlane
 
@@ -231,7 +235,6 @@ def test_free_plane_from_frame():
     assert isinstance(plane.tilt_angle, (int, float))
 
 
-@pytest.mark.xfail(strict=True, reason="from_frame derives the plane from the frame's normal only; a horizontal frame's in-plane rotation is lost")
 def test_free_plane_from_frame_rotated():
     """Test creating FreePlane from rotated COMPAS Frame."""
     # Frame rotated 45 degrees around Z
@@ -457,3 +460,69 @@ def test_easy_snap_property_setters_validate_range(basic_plane):
     # offset_z can be any float, no range validation needed
     basic_plane.offset_z = 10.5
     assert basic_plane.offset_z == 10.5
+
+
+@pytest.mark.parametrize(
+    "ref_side, up, plane",
+    [
+        (0, 0, WorkPlane.TOP),
+        (1, 0, WorkPlane.FRONT),
+        (2, 0, None),
+        (3, 0, WorkPlane.BACK),
+        (0, 3, WorkPlane.FRONT),
+        (2, 1, WorkPlane.FRONT),
+        (4, 2, WorkPlane.START),
+        (5, 1, WorkPlane.END),
+    ],
+)
+def test_work_plane_from_ref_sides(ref_side, up, plane):
+    assert WorkPlane.from_ref_sides(ref_side, up) == plane
+
+
+def test_work_plane_from_ref_sides_needs_a_long_side_up():
+    with pytest.raises(ValueError):
+        WorkPlane.from_ref_sides(0, 4)
+
+
+class _Toy:
+    @staticmethod
+    @work_planes(WorkPlane.TOP, WorkPlane.FRONT)
+    def strategy(processing, work_plane, tool=None):
+        """Toy strategy."""
+        return work_plane, tool
+
+
+def test_work_planes_passes_the_plane_to_the_body():
+    lap = SimpleNamespace(PROCESSING_NAME="Lap", ref_side_index=2)
+    assert _Toy.strategy(lap, machine_ref_side_index=1, tool="t") == (WorkPlane.FRONT, "t")
+    assert _Toy.strategy.work_planes == (WorkPlane.TOP, WorkPlane.FRONT)
+    assert _Toy.strategy.__doc__.endswith("Work planes: TOP, FRONT.")
+
+
+@pytest.mark.parametrize("up, why", [(2, "faces the consoles"), (1, "is on BACK")])
+def test_work_planes_refuses_other_planes(up, why):
+    lap = SimpleNamespace(PROCESSING_NAME="Lap", ref_side_index=0)
+    with pytest.raises(WorkPlaneError, match=f"Lap on ref side 0 {why} with ref side {up} up; _Toy.strategy machines on TOP, FRONT only"):
+        _Toy.strategy(lap, machine_ref_side_index=up)
+
+
+@pytest.mark.parametrize("tilt, rotation", [(0, 45), (90, 0), (90, 180), (45, 90), (135, -60), (180, 30)])
+def test_free_plane_from_frame_inverts_ebenef(tilt, rotation):
+    """EBENEF is the part's frame turned about X by the tilt, then about Z by the rotation (checked in HOPS 8)."""
+    turn = Rotation.from_axis_and_angle([0, 0, 1], math.radians(rotation)) * Rotation.from_axis_and_angle([1, 0, 0], math.radians(tilt))
+    frame = Frame.worldXY().transformed(turn)
+
+    plane = FreePlane.from_frame(frame)
+
+    assert plane.tilt_angle == pytest.approx(tilt, abs=1e-9)
+    assert (plane.rotation_angle - rotation + 1e-9) % 360 == pytest.approx(1e-9, abs=1e-9)
+
+
+def test_free_plane_from_frame_needs_a_horizontal_x_axis():
+    with pytest.raises(ValueError, match="x axis horizontal"):
+        FreePlane.from_frame(Frame([0, 0, 0], [1, 0, 1], [0, 1, 0]))
+
+
+def test_free_plane_from_frame_needs_a_positive_tilt():
+    with pytest.raises(ValueError, match="negative tilt"):
+        FreePlane.from_frame(Frame([0, 0, 0], [1, 0, 0], [0, 0, -1]))

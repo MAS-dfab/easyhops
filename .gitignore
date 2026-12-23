@@ -43,3 +43,6 @@ env/
 ENV/
 # Machine, clamp and tool geometry copied from a Campus install (vendor files, see data/machine/README.md)
 data/machine/*/
+
+# Strategy output recorded from local BTLx files (scripts/strategy_baseline.py)
+data/baseline/
