@@ -13,9 +13,13 @@ Read so far:
 - milling (`MillingOperation`): its start point, ``G01``, ``G02M``, ``G03M`` and angled lines,
   with the radius compensation as an offset of the tool's centre;
 - horizontal drilling (``HorzB``), free sawing (``_saege_frei_V7``), circular pockets
-  (``_Kreistasche_V5``).
+  (``_Kreistasche_V5``);
+- an operation given as ready HOPS lines (another package's, such as CAM's), line by line:
+  5-axis moves (``VSP``, ``VG01``, ``VEP``), ``EBENE0()`` to ``EBENE4()`` and ``HorzB``.
 
-Everything else is listed in `Toolpath.skipped` with why, not drawn wrong.
+The pocket macros (`OpenPocketOperation`, `ContourPocketOperation`) are named as computed by
+HOPS: HOPS works out their path when it runs. Everything else is listed in `Toolpath.skipped`
+with why, not drawn wrong.
 
 **Not yet checked against HOPS.** Written from the HOPS 8 help (``System/Help/EN``). These
 readings in particular need checking:
@@ -31,6 +35,9 @@ readings in particular need checking:
 5. A saw's tilt leans the blade's top to the left of the cut direction for negative values.
 6. Depth steps (``milling_steps``, ``depth_per_level``), lead-ins and lead-outs are not drawn:
    one pass at the final depth.
+7. ``VSP`` and ``VG01`` hold the tool's tip in the part's frame whatever the work plane, and its
+   axis is ``Rz(A) Rx(B) Z``. A ``VG01`` at a tool feed (``_V``, ``_VE``, ``_VA``) cuts; one at a
+   number of mm/min moves clear.
 """
 
 from __future__ import annotations
@@ -398,12 +405,66 @@ def _circle_pocket(operation, frame: PlaneFrame, variables, radius: float) -> Li
     return [ToolPose(above(path[0]), up, False)] + [ToolPose(p, up, True) for p in path] + [ToolPose(above(path[-1]), up, False)]
 
 
+#: The tool feeds of the machine's tool table: a 5-axis move at one of them cuts.
+TOOL_FEEDS = ("_V", "_VE", "_VA")
+
+
+def _five_axis_pose(args: List[str], variables, cutting: bool) -> ToolPose:
+    x, y, z, a, b = (value(t, variables) for t in args[:5])
+    a, b = math.radians(a), math.radians(b)
+    return ToolPose((x, y, z), (math.sin(a) * math.sin(b), -math.cos(a) * math.sin(b), math.cos(b)), cutting)
+
+
+def _lines(operation, frame: PlaneFrame, dimensions, variables) -> List[Tuple[str, List[ToolPose]]]:
+    """The passes in an operation given as HOPS lines (``str(operation)``), as ``(kind, poses)``.
+
+    Raises
+    ------
+    Unreadable
+        For a line it does not read: then none of the operation is drawn.
+    """
+    from .hop_core import split_hop_args
+    from .machining_commands import DrillingOperation
+    from .work_planes import WorkPlane
+
+    passes: List[Tuple[str, List[ToolPose]]] = []
+    moves: Optional[List[ToolPose]] = None  # the 5-axis pass being read, between VSP and VEP
+    for raw in str(operation).splitlines():
+        line = raw.strip()
+        if not line or line.startswith(";"):
+            continue
+        name, _, rest = line.partition("(")
+        rest = rest.rstrip(" ;")
+        name, args = name.strip(), split_hop_args(rest[:-1] if rest.endswith(")") else rest)
+        if moves is None and line.replace(" ", "") in {p.value for p in WorkPlane if p != WorkPlane.UNKNOWN}:
+            frame = plane_frame(WorkPlane(line.replace(" ", "")), dimensions, variables)
+        elif moves is None and name == "HorzB" and len(args) == 12:
+            passes.append(("drill", _drilling(DrillingOperation.from_hop_line(line), frame, variables)))
+        elif moves is None and name == "VSP" and len(args) >= 5:
+            moves = [_five_axis_pose(args, variables, False)]
+        elif moves is not None and name == "VG01" and len(args) == 6:
+            moves.append(_five_axis_pose(args, variables, args[5].strip() in TOOL_FEEDS))
+        elif moves is not None and name == "VEP":
+            passes.append(("mill", moves))
+            moves = None
+        else:
+            raise Unreadable(f"the line {line!r} is not read yet")
+    if moves is not None:
+        raise Unreadable("the 5-axis moves have no VEP")
+    return passes
+
+
+#: Macros whose path HOPS works out when it runs, by their plain names.
+COMPUTED_BY_HOPS = {"OpenPocketOperation": "the open pocket macro", "ContourPocketOperation": "the contour pocket macro"}
+
+
 def toolpath(machinings, dimensions, tool_radius: Callable[[int], float] = lambda number: 0.0) -> Toolpath:
     """The tool's path through ``machinings`` (`HOPSMachining` s) on a part of ``dimensions``
     (length, width, depth), as far as this reading goes (see the module's list).
 
     ``tool_radius(number)`` gives a tool's radius (mm), for the radius compensation and ``_WZR``.
     """
+    from .base_commands import OperationCommand
     from .machining_commands import DrillingOperation
     from .machining_commands import DrillingPocketOperation
     from .machining_commands import MillingOperation
@@ -422,19 +483,24 @@ def toolpath(machinings, dimensions, tool_radius: Callable[[int], float] = lambd
             continue
         operations = machining.operations if isinstance(machining.operations, list) else [machining.operations]
         for operation in operations:
+            name = type(operation).__name__
             try:
                 if isinstance(operation, MillingOperation):
-                    poses, kind = _milling(operation, frame, variables, radius), "mill"
+                    passes = [("mill", _milling(operation, frame, variables, radius))]
                 elif isinstance(operation, DrillingOperation):
-                    poses, kind = _drilling(operation, frame, variables), "drill"
+                    passes = [("drill", _drilling(operation, frame, variables))]
                 elif isinstance(operation, SawingFreeOperation):
-                    poses, kind = _sawing(operation, frame, variables, radius), "saw"
+                    passes = [("saw", _sawing(operation, frame, variables, radius))]
                 elif isinstance(operation, DrillingPocketOperation):
-                    poses, kind = _circle_pocket(operation, frame, variables, radius), "mill"
-                else:
-                    raise Unreadable(f"{type(operation).__name__} is not read yet")
+                    passes = [("mill", _circle_pocket(operation, frame, variables, radius))]
+                elif name in COMPUTED_BY_HOPS:
+                    raise Unreadable(f"HOPS computes the path of {COMPUTED_BY_HOPS[name]} when it runs; it is not drawn")
+                elif isinstance(operation, OperationCommand):
+                    raise Unreadable(f"{name} is not read yet")
+                else:  # ready HOPS lines
+                    passes = _lines(operation, frame, dimensions, variables)
             except Unreadable as error:
                 result.skipped.append(f"Machining {index + 1}: {error}.")
                 continue
-            result.passes.append(ToolPass(tool, kind, poses))
+            result.passes += [ToolPass(tool, kind, poses) for kind, poses in passes]
     return result

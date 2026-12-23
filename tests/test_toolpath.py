@@ -85,7 +85,38 @@ def test_an_upright_saw_cuts_along_its_line_with_its_spindle_across():
     assert close(tuple(abs(c) for c in poses[1].axis), (1, 0, 0))
 
 
-def test_what_is_not_read_is_listed():
+def test_a_pocket_macro_is_named_as_computed_by_hops():
     op = OpenPocketOperation(sx=0, rotation_angle=0, z_expr="_RZ")
     result = toolpath([machining(WorkPlane.TOP, op)], PART)
-    assert result.passes == [] and result.skipped == ["Machining 1: OpenPocketOperation is not read yet."]
+    assert result.passes == []
+    assert result.skipped == ["Machining 1: HOPS computes the path of the open pocket macro when it runs; it is not drawn."]
+
+
+class Lines:
+    """Another package's operation: ready HOPS lines."""
+
+    def __init__(self, *lines):
+        self.lines = lines
+
+    def __str__(self):
+        return "\n".join(self.lines)
+
+
+def test_five_axis_lines_hold_the_tip_in_the_part_and_turn_the_axis_by_a_then_b():
+    op = Lines("VSP (100,0,60,0,90,0,0,0,0,3,1,0,0)", "VG01 (100,0,60,0,90,10000)", "VG01 (100,30,60,90,90,_V)", "VEP (0)")
+    (cut,) = toolpath([machining(None, op)], PART).passes
+    assert cut.kind == "mill" and [p.cutting for p in cut.poses] == [False, False, True]
+    assert close(cut.poses[1].point, (100, 0, 60)) and close(cut.poses[1].axis, (0, -1, 0))  # holder in front
+    assert close(cut.poses[2].axis, (1, 0, 0))  # A 90 turns it to the end
+
+
+def test_a_horzb_line_drills_as_the_drilling_operation_does():
+    line = str(DrillingOperation(500, 50, 0, -40, 10, 0, 0, -90, EasySnapXY.FRONT_LEFT, EasySnapZ.TOP_SIDE)).strip()
+    (from_lines,) = toolpath([machining(None, Lines("EBENE0()", line))], PART).passes
+    (from_object,) = toolpath([machining(WorkPlane.TOP, DrillingOperation.from_hop_line(line))], PART).passes
+    assert from_lines.kind == "drill" and from_lines.poses == from_object.poses
+
+
+def test_lines_with_one_unread_line_draw_nothing():
+    result = toolpath([machining(None, Lines("VSP (0,0,0,0,0,0,0,0,0,3,1,0,0)", "G01 (1,2,3)", "VEP (0)"))], PART)
+    assert result.passes == [] and result.skipped == ["Machining 1: the line 'G01 (1,2,3)' is not read yet."]
