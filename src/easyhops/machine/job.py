@@ -47,11 +47,11 @@ def dimensions(beam, plan) -> tuple:
 
 
 def build_job(beam, plan, library=None):
-    """The HOPS job for ``beam`` machined as ``plan`` says, with the machine's tool ``library``
-    for a step whose tool is not its strategy's own (see `run_step`).
+    """The HOPS job for ``beam`` machined as ``plan`` says.
 
     Each step goes through its strategy (`run_step`) with its setup's ``machine_ref_side_index`` and
-    its ``params``, setup by setup in plan order, with `flip_stop` before setup 2.
+    its ``params``, setup by setup in plan order, with `flip_stop` before setup 2. ``library`` is the
+    machine's `~easyhops.tool_library.ToolLibrary`, which `check` and `run_step` hold the tools to.
 
     Raises `PlanError`, listing the reasons, while `check` finds errors in the plan, while a setup
     has no consoles placed, or when a strategy refuses its processing.

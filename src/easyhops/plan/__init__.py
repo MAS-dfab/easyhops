@@ -29,6 +29,7 @@ from .plan import Step
 from .plan import PlanWarning
 from .plan import SPLIT_OVERLAP
 from .plan import accept_warning
+from .plan import active_tool
 from .plan import beam_name
 from .plan import check
 from .plan import clamped_side
@@ -51,7 +52,6 @@ from .plan import strategy_option
 from .plan import unflip
 from .plan import unsplit_step
 from .plan import ToolChange
-from .plan import active_tool
 from .plan import add_tool_change
 from .plan import default_tool_changes
 from .plan import move_tool_change
@@ -69,6 +69,7 @@ __all__ = [
     "PlanWarning",
     "SPLIT_OVERLAP",
     "accept_warning",
+    "active_tool",
     "beam_name",
     "check",
     "clamped_side",
@@ -91,7 +92,6 @@ __all__ = [
     "unflip",
     "unsplit_step",
     "ToolChange",
-    "active_tool",
     "add_tool_change",
     "default_tool_changes",
     "move_tool_change",
