@@ -11,8 +11,12 @@ from easyhops.plan import default_plan
 from easyhops.plan import flip
 from easyhops.plan import machine_side
 from easyhops.plan import move_step
+from easyhops.plan import register_strategy
+from easyhops.plan import remove_strategy
+from easyhops.plan import run_step
 from easyhops.plan import set_strategy
 from easyhops.plan import step_work_plane
+from easyhops.plan import strategy_option
 from easyhops.plan import unflip
 from easyhops.work_planes import WorkPlane
 
@@ -168,3 +172,63 @@ def test_a_strategy_of_another_tool_kind_drops_the_tool():
     assert set_strategy(sawn, 0, "milling", beam=b).steps[0].tool is None
     milled = set_tool(set_strategy(sawn, 0, "milling", beam=b), 0, 503, beam=b, library=toy_library())
     assert set_strategy(milled, 0, "open_pocket", beam=b).steps[0].tool == 503  # both routers
+
+
+# ---- strategies from another package (register_strategy) ---------------------------------------
+
+
+@pytest.fixture
+def registry(monkeypatch):
+    """STRATEGIES and the registered strategies as they were, after the test."""
+    from easyhops.plan import plan as module
+
+    monkeypatch.setattr(module, "STRATEGIES", {k: list(v) for k, v in module.STRATEGIES.items()})
+    monkeypatch.setattr(module, "_REGISTERED", {})
+
+
+def sized_beam(*features):
+    """A toy beam run_step can seed the part's dimensions from."""
+    b = beam(*features)
+    b.length = b.blank_length = 1000.0
+    b.get_dimensions_relative_to_side = lambda side: (100.0, 200.0)
+    return b
+
+
+CAM_CLEAR = {"name": "clear", "label": "Clear", "tool_type": "ROUTER", "default_tool": 403}
+
+
+def test_a_registered_strategy_is_offered_and_makes_its_step(registry):
+    calls = []
+
+    def run(beam, processing, machine_ref_side_index, tool, params):
+        calls.append((processing.PROCESSING_NAME, machine_ref_side_index, tool, params))
+        return ["the CAM lines"]
+
+    register_strategy("Lap", CAM_CLEAR, run, first=True)
+    b = sized_beam(proc("Lap", 0))
+    plan = set_tool(default_plan(b, machine_ref_side_index=0), 0, 405)
+    assert plan.steps[0].strategy == "clear"  # first: the default
+    assert check(b, plan) == []
+    assert run_step(b, plan, 0) == (["the CAM lines"], [])
+    assert calls[-1] == ("Lap", 0, 405, {})
+
+
+def test_a_registered_strategy_can_replace_easyhops_ones(registry):
+    register_strategy("Lap", CAM_CLEAR, lambda *args: [])
+    remove_strategy("Lap", "pocketing")
+    remove_strategy("Lap", "milling")
+    b = beam(proc("Lap", 0))
+    assert default_plan(b).steps[0].strategy == "clear"  # the only one left
+    assert strategy_option("Lap", "pocketing") is None and strategy_option("Lap", "milling") is None
+    with pytest.raises(PlanError, match="already has a strategy 'clear'"):
+        register_strategy("Lap", CAM_CLEAR, lambda *args: [])
+    with pytest.raises(PlanError, match="needs name, label, tool_type, default_tool"):
+        register_strategy("Pocket", {"name": "clear", "label": "Clear"}, lambda *args: [])
+
+
+def test_check_says_where_a_strategy_nobody_registered_comes_from():
+    b = beam(proc("Lap", 0))
+    plan = default_plan(b, machine_ref_side_index=0)
+    plan.steps[0].strategy = "clear"  # as a plan file the editor wrote with the CAM strategies
+    (error,) = check(b, plan)
+    assert "no strategy 'clear'" in error.message and "known only where that package added it" in error.message

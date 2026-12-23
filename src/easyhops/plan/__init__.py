@@ -9,6 +9,8 @@ The plan holds the decisions a person makes for one beam, as plain data:
 - per setup, the machine's console positions (K1..K6) and the clamps on them;
 - its **steps**: one per processing, in machining order, each in a setup and with the name
   of the strategy that turns it into HOPS (see `STRATEGIES`).
+  Another package, such as the CAM package, adds strategies with `register_strategy`;
+  easyhops never imports it.
 
 Everything here is data in, data out, so the hops_editor's panels, an agent's tools and the
 generated script all go through the same functions. It does not need compas_timber: it reads
@@ -34,6 +36,8 @@ from .plan import machine_side
 from .plan import matches
 from .plan import plan_file_text
 from .plan import read_plan_file
+from .plan import register_strategy
+from .plan import remove_strategy
 from .plan import move_console
 from .plan import move_step
 from .plan import set_strategy
@@ -65,6 +69,8 @@ __all__ = [
     "matches",
     "plan_file_text",
     "read_plan_file",
+    "register_strategy",
+    "remove_strategy",
     "move_console",
     "move_step",
     "set_strategy",

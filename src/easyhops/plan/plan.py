@@ -5,6 +5,7 @@ import warnings as _warnings
 from dataclasses import dataclass
 from dataclasses import field
 from typing import Any
+from typing import Callable
 from typing import Dict
 from typing import List
 from typing import Optional
@@ -25,6 +26,7 @@ LONG_SIDES = (0, 1, 2, 3)
 #: flip (`split_step`): it takes the ``depth`` to cut to below the top. ``tool_type`` is the kind of
 #: tool it machines with (a `~easyhops.tool_library.ToolCallType` name) and ``default_tool`` the HOPS
 #: number of the tool it takes when a step names none: the one the strategy's own code falls back to.
+#: Other packages add their strategies with `register_strategy`.
 STRATEGIES: Dict[str, List[Dict[str, Any]]] = {
     "JackRafterCut": [
         {"name": "sawing", "label": "Sawing", "macro": False, "split": True, "tool_type": "SAW", "default_tool": 201},
@@ -56,6 +58,46 @@ STRATEGIES: Dict[str, List[Dict[str, Any]]] = {
 def strategy_option(processing_name: str, strategy: Optional[str]) -> Optional[Dict[str, Any]]:
     """The `STRATEGIES` entry of ``strategy`` for a ``processing_name``, or None when there is none."""
     return next((o for o in STRATEGIES.get(processing_name, []) if o["name"] == strategy), None)
+
+
+#: The strategies other packages added (`register_strategy`): the function that makes each, by
+#: ``(PROCESSING_NAME, name)``.
+_REGISTERED: Dict[Tuple[str, str], Callable] = {}
+
+_ENTRY_KEYS = ("name", "label", "tool_type", "default_tool")
+
+
+def register_strategy(processing_name: str, entry: Dict[str, Any], run: Callable, first: bool = False) -> None:
+    """Offer the strategy ``entry`` (a `STRATEGIES` entry) for ``processing_name``, made by ``run``.
+
+    This is how a package easyhops does not depend on, such as the CAM package, adds its
+    strategies: the HOPS editor registers them when it starts. Where nobody registered them, a
+    plan naming one is refused by `check`.
+
+    ``run(beam, processing, machine_ref_side_index, tool, params)`` returns the step's machinings,
+    as an easyhops strategy does; ``tool`` is the step's HOPS tool number (None: the entry's
+    ``default_tool``) and ``params`` its settings. It raises ValueError when it refuses and may warn `MachiningWarning` s. ``first``
+    makes it the processing's default strategy.
+    """
+    missing = [k for k in _ENTRY_KEYS if k not in entry]
+    if missing:
+        raise PlanError("A strategy entry needs {}; {!r} has no {}.".format(", ".join(_ENTRY_KEYS), entry.get("name"), ", ".join(missing)))
+    if strategy_option(processing_name, entry["name"]) is not None:
+        raise PlanError("{} already has a strategy '{}'.".format(processing_name, entry["name"]))
+    options = STRATEGIES.setdefault(processing_name, [])
+    entry = dict(entry, macro=entry.get("macro", False))
+    options.insert(0 if first else len(options), entry)
+    _REGISTERED[(processing_name, entry["name"])] = run
+
+
+def remove_strategy(processing_name: str, name: str) -> None:
+    """Stop offering strategy ``name`` for ``processing_name``, e.g. where a registered one replaces
+    it. Only the offer goes: an easyhops strategy's code stays."""
+    if strategy_option(processing_name, name) is None:
+        raise PlanError("{} has no strategy '{}' to remove.".format(processing_name, name))
+    STRATEGIES[processing_name] = [o for o in STRATEGIES[processing_name] if o["name"] != name]
+    _REGISTERED.pop((processing_name, name), None)
+
 
 # Machining order within a setup, by processing: lower first. From the T2 exporter, where
 # drilling comes first and end cuts before the joinery they would otherwise splinter.
@@ -282,7 +324,8 @@ def run_step(beam, plan: BeamPlan, step: int) -> Tuple[list, List[MachiningWarni
 
     The part's dimensions are seeded for its setup's side up. A half of a split cut is made to half
     the depth and `SPLIT_OVERLAP` more, or as deep as the tool reaches: it must reach the middle,
-    where the halves meet. Raises what the strategy raises when it refuses.
+    where the halves meet. A registered strategy (`register_strategy`) is made by its own function.
+    Raises what the strategy raises when it refuses.
     """
     s = plan.steps[step]
     processing = beam.features[s.processing]
@@ -291,9 +334,13 @@ def run_step(beam, plan: BeamPlan, step: int) -> Tuple[list, List[MachiningWarni
     kwargs = dict(s.params)
     if s.half is not None:
         kwargs.update(depth=height / 2 + SPLIT_OVERLAP, min_depth=height / 2)
+    run = _REGISTERED.get((processing.PROCESSING_NAME, s.strategy))
     with _warnings.catch_warnings(record=True) as caught:
         _warnings.simplefilter("always", MachiningWarning)
-        machinings = _strategy(processing, s.strategy)(processing, machine_ref_side_index=up, **kwargs)
+        if run is not None:
+            machinings = run(beam, processing, up, s.tool, kwargs)
+        else:
+            machinings = _strategy(processing, s.strategy)(processing, machine_ref_side_index=up, **kwargs)
     raised = []
     for record in caught:
         if isinstance(record.message, MachiningWarning):
@@ -350,7 +397,10 @@ def check(beam, plan: BeamPlan) -> List[PlanWarning]:
             warnings.append(PlanWarning("error", "No strategy for {} yet: it will not be machined.".format(name), i))
             continue
         if step.strategy not in names:
-            warnings.append(PlanWarning("error", "{} has no strategy '{}'. Choose one of: {}.".format(name, step.strategy, ", ".join(names)), i))
+            message = "{} has no strategy '{}'. Choose one of: {}.".format(name, step.strategy, ", ".join(names))
+            if step.strategy is not None and _strategy(processing, step.strategy) is None:
+                message += " A strategy from another package, such as the CAM ones, is known only where that package added it, as the HOPS editor does."
+            warnings.append(PlanWarning("error", message, i))
             continue
         if step.half is not None and not next(o for o in options if o["name"] == step.strategy).get("split"):
             warnings.append(PlanWarning("error", "{} {} can't be split across the flip.".format(name, step.strategy), i))
