@@ -113,9 +113,9 @@ class Machine:
         return path if path.is_file() else None
 
     def console_travel(self, console: Console) -> tuple:
-        """The X range console ``console`` can be moved in."""
-        f = self.fields[console.field]
-        return f.travel_min_x, f.travel_max_x
+        """The X range console ``console`` can be moved in: the whole table, across the fields (the
+        consoles share one rail; `placement.check_supports` keeps them in order and apart)."""
+        return self.fields[0].travel_min_x, self.fields[-1].travel_max_x
 
     @property
     def workpiece_z(self) -> float:
