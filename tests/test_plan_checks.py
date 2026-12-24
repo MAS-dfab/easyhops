@@ -1,4 +1,4 @@
-"""The plan check's machinability checks: the tool's kind, holes drilled from below, how deep a drill reaches."""
+"""The plan check's machinability checks: the tool's kind, holes drilled from below, how deep a drill reaches and how wide it is."""
 
 import re
 import warnings
@@ -24,13 +24,17 @@ def fresh_dimensions():
 
 
 def library(*tools):
-    """Only what the plan reads of a ToolLibrary: each tool's name, kind, HOPS number and usable length."""
+    """Only what the plan reads of a ToolLibrary: each tool's name, kind, HOPS number, usable length and diameter."""
     return SimpleNamespace(
-        tool_data=[SimpleNamespace(name=n, tool_type=k, cutting_edges=[SimpleNamespace(id=i, usable_length=u)]) for n, k, i, u in tools]
+        tool_data=[SimpleNamespace(name=n, tool_type=k, cutting_edges=[SimpleNamespace(id=i, usable_length=u, diameter=d)]) for n, k, i, u, d in tools]
     )
 
 
-MACHINE = library(("Saw blade", ToolCallType.SAW, 201, 115.0), ("Castor", ToolCallType.ROUTER, 503, 150.0), ("Drill 4 long", ToolCallType.ROUTER, 607, 100.0))
+MACHINE = library(
+    ("Saw blade", ToolCallType.SAW, 201, 115.0, 350.0),
+    ("Castor", ToolCallType.ROUTER, 503, 150.0, 61.0),
+    ("Drill 4 long", ToolCallType.ROUTER, 607, 100.0, 4.0),
+)
 
 
 def beam_with(drilling):
@@ -40,8 +44,8 @@ def beam_with(drilling):
     return beam
 
 
-def hole(side=2, angle=0.0, inclination=90.0, depth_limited=True, depth=40.0):
-    return Drilling(start_x=500, start_y=50, angle=angle, inclination=inclination, depth_limited=depth_limited, depth=depth, diameter=4.0, ref_side_index=side)
+def hole(side=2, angle=0.0, inclination=90.0, depth_limited=True, depth=40.0, diameter=4.0):
+    return Drilling(start_x=500, start_y=50, angle=angle, inclination=inclination, depth_limited=depth_limited, depth=depth, diameter=diameter, ref_side_index=side)
 
 
 def horzb_depth(machining):
@@ -124,3 +128,21 @@ def test_the_plan_check_holds_drilling_to_the_tools_usable_length():
     (error,) = check(beam, plan, MACHINE)
     assert (error.level, error.code) == ("error", "too_deep")  # until the user accepts it
     assert check(beam, plan) == []  # without the machine's tools the drill has no limit
+
+
+# ---- how wide the drill is ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("diameter, comes_out", [(8.0, "too small"), (3.0, "too large")])
+def test_a_drill_of_another_diameter_than_the_hole_is_an_error(diameter, comes_out):
+    beam = beam_with(hole(diameter=diameter))  # tool 607 is a 4 mm drill
+    plan = default_plan(beam, machine_ref_side_index=2)
+    (error,) = check(beam, plan, MACHINE)
+    assert (error.level, error.code) == ("error", "wrong_diameter")  # until the user accepts it
+    assert error.message == "Drilling on ref side 2 is {0:g} mm wide, but the drill is 4 mm: the hole comes out {1}. Choose a drill of {0:g} mm.".format(diameter, comes_out)
+    assert check(beam, plan) == []  # without the machine's tools the drill's width is not known
+
+
+def test_a_drill_as_wide_as_the_hole_passes():
+    beam = beam_with(hole(diameter=4.0))
+    assert check(beam, default_plan(beam, machine_ref_side_index=2), MACHINE) == []

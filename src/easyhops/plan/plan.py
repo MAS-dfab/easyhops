@@ -54,6 +54,8 @@ _SPLINTERING = {
 #: number or ``choices`` for a choice.
 #: ``reach`` marks one that takes how deep its tool reaches (``reach``, mm: the usable length in the
 #: machine's tool file), given when the plan is run with the tool library (`run_step`).
+#: ``tool_diameter`` marks one whose tool must be as wide as what it cuts, as a drill: it takes the
+#: tool's diameter (``tool_diameter``, mm), given in the same way.
 #: Other packages add their strategies with `register_strategy`.
 STRATEGIES: Dict[str, List[Dict[str, Any]]] = {
     "JackRafterCut": [
@@ -99,7 +101,7 @@ STRATEGIES: Dict[str, List[Dict[str, Any]]] = {
         }
     ],
     "Drilling": [
-        {"name": "drilling", "label": "Drilling", "macro": True, "reach": True, "tool_type": "ROUTER", "default_tool": 607},
+        {"name": "drilling", "label": "Drilling", "macro": True, "reach": True, "tool_diameter": True, "tool_type": "ROUTER", "default_tool": 607},
         {"name": "pocketing", "label": "Pocketing", "macro": False, "tool_type": "ROUTER", "default_tool": 404},
     ],
     "Pocket": [{"name": "pocketing", "label": "Pocketing", "macro": False, "tool_type": "ROUTER", "default_tool": 503}],
@@ -483,7 +485,8 @@ def run_step(beam, plan: BeamPlan, step: int, library=None) -> Tuple[list, List[
     it with its built-in tool, as always; given another, it gets that tool's numbers from
     ``library``, the machine's `~easyhops.tool_library.ToolLibrary`, which is then needed.
     Raises what the strategy raises when it refuses, and `PlanError` for a tool it can't be given.
-    With ``library``, a strategy marked ``reach`` in `STRATEGIES` is also given its tool's usable length.
+    With ``library``, a strategy marked ``reach`` or ``tool_diameter`` in `STRATEGIES` is also given its
+    tool's usable length or diameter.
     """
     s = plan.steps[step]
     processing = beam.features[s.processing]
@@ -494,10 +497,12 @@ def run_step(beam, plan: BeamPlan, step: int, library=None) -> Tuple[list, List[
         kwargs.update(depth=height / 2 + SPLIT_OVERLAP, min_depth=height / 2)
     tool = active_tool(plan, step)
     option = strategy_option(processing.PROCESSING_NAME, s.strategy) or {}
-    if library is not None and option.get("reach"):
+    if library is not None and (option.get("reach") or option.get("tool_diameter")):
         found = _machine_tool(library, tool or option["default_tool"])
-        if found is not None and found[1].usable_length > 0:
+        if option.get("reach") and found is not None and found[1].usable_length > 0:
             kwargs.setdefault("reach", found[1].usable_length)
+        if option.get("tool_diameter") and found is not None and found[1].diameter > 0:
+            kwargs.setdefault("tool_diameter", found[1].diameter)
     run = _REGISTERED.get((processing.PROCESSING_NAME, s.strategy))
     if run is None and tool is not None and tool != (strategy_option(processing.PROCESSING_NAME, s.strategy) or {}).get("default_tool"):
         if library is None:
@@ -578,7 +583,8 @@ def check(beam, plan: BeamPlan, library=None) -> List[PlanWarning]:
     strategy's refusal is an error, and so is a `MachiningWarning` until the user accepts it
     (`accept_warning`), after which it stays as a warning. With ``library`` (the machine's
     `~easyhops.tool_library.ToolLibrary`), a step's tool must be one of the machine's, of the kind
-    its strategy machines with, and strategies marked ``reach`` are held to how deep it reaches.
+    its strategy machines with, strategies marked ``reach`` are held to how deep it reaches, and
+    those marked ``tool_diameter`` to how wide it cuts.
     """
     warnings: List[PlanWarning] = []
     if not 1 <= len(plan.setups) <= 2:

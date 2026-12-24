@@ -25,6 +25,9 @@ if TYPE_CHECKING:
 
     from ..hop_job import HOPSMachining
 
+#: How far a drill's diameter may be from its hole's (mm).
+DIAMETER_TOLERANCE = 0.1
+
 
 class DrillingStrategies:
     @staticmethod
@@ -143,12 +146,14 @@ class DrillingStrategies:
         work_plane: WorkPlane,
         tool: Optional[MachiningTool] = None,
         reach: Optional[float] = None,
+        tool_diameter: Optional[float] = None,
     ) -> "List[HOPSMachining]":
         """Create a HOPSMachining instance for a drilling operation.
 
         The hole is drilled along its axis as long as it is: to its depth, or through the part when
         its depth is not limited. Where the drill reaches less, it drills as far as it reaches and
-        warns a `MachiningWarning` ``"too_deep"``.
+        warns a `MachiningWarning` ``"too_deep"``. A drill makes a hole as wide as itself: one that is
+        thinner or thicker than the hole warns ``"wrong_diameter"``.
 
         Parameters:
         -----------
@@ -160,6 +165,8 @@ class DrillingStrategies:
             The machining tool to use; defaults to position 607.
         reach : float, optional
             How deep the drill reaches (mm): its usable length in the machine's tool file. None: no limit.
+        tool_diameter : float, optional
+            How wide the drill is (mm), in the machine's tool file. None: not checked.
 
         Returns:
         --------
@@ -169,6 +176,13 @@ class DrillingStrategies:
         from ..hop_job import HOPSMachining
 
         tool = tool or MachiningTool(position=607)
+        if tool_diameter is not None and not TOL.is_close(drilling.diameter, tool_diameter, rtol=0.0, atol=DIAMETER_TOLERANCE):
+            size = "small" if tool_diameter < drilling.diameter else "large"
+            message = "Drilling on ref side {} is {:g} mm wide, but the drill is {:g} mm: the hole comes out too {}. Choose a drill of {:g} mm."
+            warnings.warn(
+                MachiningWarning("wrong_diameter", message.format(drilling.ref_side_index, drilling.diameter, tool_diameter, size, drilling.diameter)),
+                stacklevel=2,
+            )
         length = _hole_length(drilling, work_plane)
         if reach is not None and length > reach:
             rest = "make the hole shallower" if drilling.depth_limited else "drill the rest from the opposite side after a flip"
